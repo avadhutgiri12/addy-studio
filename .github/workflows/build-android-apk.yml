@@ -4,7 +4,12 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -83,3 +88,25 @@ jobs:
           name: addy-studio-debug-apk
           path: addy-studio-debug.apk
           retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.0.0' }}
+          name: Addy Studio v1.0.0 (Android APK)
+          make_latest: 'true'
+          body: |
+            **Addy Studio** — Dual-aspect 1080p • 30fps camera & teleprompter studio for creators.
+
+            ### Download & Install on Android
+            1. Download **`addy-studio-debug.apk`** from the **Assets** section below.
+            2. Open the downloaded file on your Android phone and allow **Install unknown apps** if prompted.
+            3. Grant **Camera** and **Microphone** permissions when launching the app.
+
+            ### What's Included
+            - **16:9 Landscape (`1920 × 1080`)** and **9:16 Vertical (`1080 × 1920`)** recording at **30fps**
+            - **Floating Script Teleprompter** (auto-scroll, speed, font size, opacity, mirror mode, guide bar — never burned into the recorded video)
+            - **Multi-script library** with word count & estimated read time (saved locally)
+            - **Live Color Filters & Adjustments** (8 presets + Brightness, Contrast, Saturation, Vignette)
+            - **Framing Grids**, **Countdown Timer**, **Live Audio Level Meter**, and **Multi-Take Clip Bin**
+          files: addy-studio-debug.apk
