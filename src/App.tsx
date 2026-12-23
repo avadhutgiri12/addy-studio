@@ -15,8 +15,6 @@ import {
   Pause,
   Play,
   Plus,
-  RectangleHorizontal,
-  RectangleVertical,
   RotateCw,
   ScrollText,
   SlidersHorizontal,
@@ -33,7 +31,7 @@ import {
   FilterPresetId,
   GridOverlayMode,
   InspectorTab,
-  PhoneOrientation,
+  PrompterRotationMode,
   RECORDING_PROFILES,
   RecordedClip,
   RecordingState,
@@ -68,14 +66,21 @@ const INITIAL_PROMPTER: TeleprompterSettings = {
   autoStartOnRecord: true,
   autoResetOnRecord: true,
   autoRotate: true,
+  rotationMode: 'auto',
 };
 
-function detectPhoneOrientation(): PhoneOrientation {
-  if (typeof window === 'undefined') return 'portrait';
-  if (window.screen?.orientation?.type) {
-    return window.screen.orientation.type.startsWith('landscape') ? 'landscape' : 'portrait';
+const ROTATION_MODES: PrompterRotationMode[] = ['auto', 0, 90, -90, 180];
+
+function detectScreenAngle(): 0 | 90 | -90 | 180 {
+  if (typeof window === 'undefined') return 0;
+  const rawAngle = window.screen?.orientation?.angle;
+  if (typeof rawAngle === 'number') {
+    if (rawAngle === 90) return -90;
+    if (rawAngle === 270 || rawAngle === -90) return 90;
+    if (rawAngle === 180) return 180;
+    return 0;
   }
-  return window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+  return window.innerWidth > window.innerHeight ? 90 : 0;
 }
 
 function isNeutralAdjustments(a: ColorAdjustments): boolean {
@@ -95,13 +100,11 @@ interface ZoomCapabilities {
 }
 
 export function App() {
-  // Core studio mode
-  const [phoneOrientation, setPhoneOrientation] = useState<PhoneOrientation>(() =>
-    detectPhoneOrientation()
+  // Core studio mode (vertical 9:16 locked; teleprompter rotates freely to any angle)
+  const [detectedAngle, setDetectedAngle] = useState<0 | 90 | -90 | 180>(() =>
+    detectScreenAngle()
   );
-  const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>(() =>
-    detectPhoneOrientation() === 'landscape' ? '16:9' : '9:16'
-  );
+  const aspectRatio: AspectRatioMode = '9:16';
   const [gridMode, setGridMode] = useState<GridOverlayMode>('off');
   const [cameraFacing, setCameraFacing] = useState<CameraFacing>('user');
   const [mirrorCamera, setMirrorCamera] = useState(true); // true ONLY for front camera by default
@@ -205,31 +208,39 @@ export function App() {
     saveScripts(scripts);
   }, [scripts]);
 
-  // Listen to physical mobile phone orientation changes
+  // Listen to physical mobile phone orientation & tilt changes (works even if screen lock is ON)
   useEffect(() => {
     const handleOrientationChange = () => {
-      const next = detectPhoneOrientation();
-      setPhoneOrientation(next);
+      setDetectedAngle(detectScreenAngle());
+    };
+
+    const handleDeviceOrientation = (ev: DeviceOrientationEvent) => {
+      const beta = ev.beta;
+      const gamma = ev.gamma;
+      if (beta === null || gamma === null) return;
+      // Only switch when phone is clearly tilted sideways or upside-down
+      if (Math.abs(gamma) > 48 && Math.abs(beta) < 42) {
+        setDetectedAngle(gamma > 0 ? -90 : 90);
+      } else if (beta < -45 && Math.abs(gamma) < 40) {
+        setDetectedAngle(180);
+      } else if (beta > 35 && Math.abs(gamma) < 40) {
+        setDetectedAngle(0);
+      }
     };
 
     const mql = window.matchMedia?.('(orientation: landscape)');
     window.addEventListener('resize', handleOrientationChange);
     window.screen?.orientation?.addEventListener?.('change', handleOrientationChange);
     mql?.addEventListener?.('change', handleOrientationChange);
+    window.addEventListener('deviceorientation', handleDeviceOrientation);
 
     return () => {
       window.removeEventListener('resize', handleOrientationChange);
       window.screen?.orientation?.removeEventListener?.('change', handleOrientationChange);
       mql?.removeEventListener?.('change', handleOrientationChange);
+      window.removeEventListener('deviceorientation', handleDeviceOrientation);
     };
   }, []);
-
-  // Automatically adapt recording aspect ratio when phone rotates (only while idle & autoRotate ON)
-  useEffect(() => {
-    if (!prompter.autoRotate) return;
-    if (recordingState !== 'idle') return;
-    setAspectRatio(phoneOrientation === 'landscape' ? '16:9' : '9:16');
-  }, [phoneOrientation, prompter.autoRotate, recordingState]);
 
   // Enumerate cameras & mics
   const refreshDevices = useCallback(async () => {
@@ -896,38 +907,16 @@ export function App() {
         <main className="relative flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden bg-black">
           {/* Floating Slim Top HUD Bar (Stitch OLED Glassmorphism) */}
           <header className="pointer-events-auto absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-3 pb-3 pt-[max(0.65rem,env(safe-area-inset-top))] sm:px-4">
-            {/* Brand + Aspect Ratio Pill */}
+            {/* Brand + Quality Pill */}
             <div className="flex items-center gap-2">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[#0D0E10]/70 backdrop-blur-md">
                 <Camera className="h-3.5 w-3.5 text-rose-400" />
               </div>
 
-              <div className="flex items-center gap-0.5 rounded-full border border-white/15 bg-[#0D0E10]/70 p-0.5 backdrop-blur-md">
-                {(['9:16', '16:9'] as AspectRatioMode[]).map((mode) => {
-                  const active = aspectRatio === mode;
-                  const Icon = mode === '16:9' ? RectangleHorizontal : RectangleVertical;
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      disabled={isLocked}
-                      onClick={() => {
-                        setAspectRatio(mode);
-                        updatePrompter({ autoRotate: false });
-                      }}
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
-                        active ? 'bg-white text-zinc-950' : 'text-zinc-300 hover:text-white'
-                      }`}
-                    >
-                      <Icon className="h-3 w-3" />
-                      <span>{mode}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              <span className="text-xs font-semibold tracking-tight text-white">Addy Studio</span>
 
               {/* Quality badge */}
-              <div className="hidden items-center gap-1.5 rounded-full border border-white/12 bg-[#0D0E10]/65 px-2.5 py-1 font-mono-nums text-[10px] font-medium text-zinc-200 backdrop-blur-md md:flex">
+              <div className="flex items-center gap-1.5 rounded-full border border-white/12 bg-[#0D0E10]/65 px-2.5 py-1 font-mono-nums text-[10px] font-medium text-zinc-200 backdrop-blur-md">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
                     canUseDirectNative ? 'bg-emerald-400' : 'bg-[#69D8D4]'
@@ -936,43 +925,41 @@ export function App() {
                 <span>
                   {canUseDirectNative
                     ? `NATIVE ${nativeInfo || 'HD'}`
-                    : `${profile.width}×${profile.height} • 30fps`}
+                    : '9:16 • 1080p'}
                 </span>
               </div>
             </div>
 
-            {/* Right Quick Controls: Auto-Rotate Lock, Flip Camera, Demo Feed, Desktop Inspector */}
+            {/* Right Quick Controls: Teleprompter Orientation, Demo Feed, Desktop Inspector */}
             <div className="flex items-center gap-1.5">
-              {/* Auto-Rotate with phone position */}
+              {/* Cycle Teleprompter Orientation (Auto / 0° / 90° / -90° / 180°) */}
               <button
                 type="button"
-                onClick={() => updatePrompter({ autoRotate: !prompter.autoRotate })}
-                className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium backdrop-blur-md transition ${
-                  prompter.autoRotate
+                onClick={() => {
+                  const idx = ROTATION_MODES.indexOf(prompter.rotationMode);
+                  const next = ROTATION_MODES[(idx + 1) % ROTATION_MODES.length];
+                  updatePrompter({
+                    rotationMode: next,
+                    autoRotate: next === 'auto',
+                  });
+                }}
+                className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 font-mono-nums text-[11px] font-medium backdrop-blur-md transition ${
+                  prompter.rotationMode === 'auto'
                     ? 'border-[#69D8D4]/40 bg-[#69D8D4]/15 text-[#69D8D4]'
-                    : 'border-white/15 bg-[#0D0E10]/70 text-zinc-300'
+                    : 'border-amber-400/40 bg-amber-400/15 text-amber-200'
                 }`}
-                title="Auto-rotate teleprompter with mobile phone orientation"
+                title="Change teleprompter orientation (Auto / 0° / 90° / -90° / 180°)"
               >
-                {prompter.autoRotate ? (
+                {prompter.rotationMode === 'auto' ? (
                   <RotateCw className="h-3.5 w-3.5" />
                 ) : (
                   <Lock className="h-3.5 w-3.5" />
                 )}
-                <span className="hidden sm:inline">
-                  {prompter.autoRotate ? 'Auto' : 'Locked'}
+                <span>
+                  {prompter.rotationMode === 'auto'
+                    ? `Auto ${detectedAngle}°`
+                    : `${prompter.rotationMode}°`}
                 </span>
-              </button>
-
-              {/* Front / Back Camera Switch */}
-              <button
-                type="button"
-                disabled={isLocked || useDemoFeed}
-                onClick={handleFlipCamera}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-[#0D0E10]/70 text-zinc-100 backdrop-blur-md transition hover:bg-white/15 disabled:opacity-40"
-                title={cameraFacing === 'user' ? 'Switch to Back Camera' : 'Switch to Front Camera'}
-              >
-                <SwitchCamera className="h-4 w-4" />
               </button>
 
               {/* Demo Feed toggle */}
@@ -1007,14 +994,8 @@ export function App() {
             </div>
           </header>
 
-          {/* Viewfinder Canvas Container */}
-          <div
-            className={`relative flex items-center justify-center overflow-hidden bg-black transition-all duration-300 ${
-              aspectRatio === '16:9'
-                ? 'h-full w-full lg:aspect-video lg:h-auto lg:max-h-[calc(100dvh-9rem)] lg:w-[94%] lg:rounded-2xl lg:border lg:border-white/10'
-                : 'h-full w-full lg:aspect-[9/16] lg:h-[calc(100dvh-8.5rem)] lg:w-auto lg:rounded-2xl lg:border lg:border-white/10'
-            }`}
-          >
+          {/* Viewfinder Canvas Container (9:16 Vertical) */}
+          <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black transition-all duration-300 lg:aspect-[9/16] lg:h-[calc(100dvh-8.5rem)] lg:w-auto lg:rounded-2xl lg:border lg:border-white/10">
             <canvas
               ref={canvasRef}
               width={profile.width}
@@ -1030,8 +1011,7 @@ export function App() {
                 <TeleprompterOverlay
                   scriptText={activeScript?.content ?? ''}
                   settings={prompter}
-                  aspectRatio={aspectRatio}
-                  phoneOrientation={phoneOrientation}
+                  detectedAngle={detectedAngle}
                   resetToken={resetScrollToken}
                   onUpdateSettings={updatePrompter}
                 />
@@ -1214,9 +1194,9 @@ export function App() {
                 </button>
               </div>
 
-              {/* Center: Record Shutter (+ Pause/Resume when active) */}
+              {/* Center: Switch Camera + Record Shutter (+ Pause/Resume when active) */}
               <div className="flex items-center gap-2">
-                {isLocked && (
+                {isLocked ? (
                   <button
                     type="button"
                     onClick={handlePauseResumeRecording}
@@ -1228,6 +1208,20 @@ export function App() {
                     ) : (
                       <Pause className="h-4 w-4 fill-current" />
                     )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={useDemoFeed}
+                    onClick={handleFlipCamera}
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white/12 text-white transition hover:bg-white/20 disabled:opacity-40"
+                    title={
+                      cameraFacing === 'user'
+                        ? 'Switch to Back Camera'
+                        : 'Switch to Front Camera'
+                    }
+                  >
+                    <SwitchCamera className="h-4 w-4" />
                   </button>
                 )}
 

@@ -12,7 +12,7 @@ import {
   AlignCenterHorizontal,
   AlignEndHorizontal,
 } from 'lucide-react';
-import { ScriptItem, TeleprompterSettings } from '../types/studio';
+import { PrompterRotationMode, ScriptItem, TeleprompterSettings } from '../types/studio';
 import { countWords, estimateReadTimeSec, formatDuration } from '../lib/scripts';
 
 interface ScriptPanelProps {
@@ -278,15 +278,39 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
         </div>
 
         <div className="space-y-2 border-t border-zinc-800/80 pt-3 text-xs">
-          <label className="flex cursor-pointer items-center justify-between text-zinc-300">
-            <span>Auto-rotate with phone</span>
-            <input
-              type="checkbox"
-              checked={settings.autoRotate}
-              onChange={(e) => onUpdateSettings({ autoRotate: e.target.checked })}
-              className="h-4 w-4 accent-rose-500"
-            />
-          </label>
+          <div className="space-y-1.5 pb-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-zinc-400">Teleprompter Orientation</span>
+              <span className="font-mono-nums text-[#69D8D4]">
+                {settings.rotationMode === 'auto' ? 'Auto' : `${settings.rotationMode}°`}
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-1 rounded-lg bg-zinc-950/80 p-1">
+              {(['auto', 0, 90, -90, 180] as PrompterRotationMode[]).map((mode) => {
+                const active = settings.rotationMode === mode;
+                return (
+                  <button
+                    key={String(mode)}
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        rotationMode: mode,
+                        autoRotate: mode === 'auto',
+                      })
+                    }
+                    className={`rounded-md py-1 font-mono-nums text-[10px] font-medium transition ${
+                      active
+                        ? 'bg-[#69D8D4]/25 text-[#69D8D4]'
+                        : 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
+                    }`}
+                  >
+                    {mode === 'auto' ? 'Auto' : `${mode}°`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <label className="flex cursor-pointer items-center justify-between text-zinc-300">
             <span>Reading guide bar</span>
             <input

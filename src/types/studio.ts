@@ -69,6 +69,8 @@ export interface ScriptItem {
   updatedAt: number;
 }
 
+export type PrompterRotationMode = 'auto' | 0 | 90 | -90 | 180;
+
 export interface TeleprompterSettings {
   enabled: boolean;
   playing: boolean;
@@ -83,6 +85,7 @@ export interface TeleprompterSettings {
   autoStartOnRecord: boolean;
   autoResetOnRecord: boolean;
   autoRotate: boolean;   // adapt orientation to mobile phone position
+  rotationMode: PrompterRotationMode; // explicit or auto CSS rotation (deg)
 }
 
 export type RecordingState = 'idle' | 'countdown' | 'recording' | 'paused';

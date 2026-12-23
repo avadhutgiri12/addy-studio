@@ -3,28 +3,28 @@ import {
   Pause,
   Play,
   RotateCcw,
+  RotateCw,
   FlipHorizontal2,
   EyeOff,
   Minus,
   Plus,
-  Smartphone,
 } from 'lucide-react';
-import { AspectRatioMode, PhoneOrientation, TeleprompterSettings } from '../types/studio';
+import { PrompterRotationMode, TeleprompterSettings } from '../types/studio';
 
 interface TeleprompterOverlayProps {
   scriptText: string;
   settings: TeleprompterSettings;
-  aspectRatio: AspectRatioMode;
-  phoneOrientation: PhoneOrientation;
+  detectedAngle: 0 | 90 | -90 | 180;
   resetToken: number;
   onUpdateSettings: (patch: Partial<TeleprompterSettings>) => void;
 }
 
+const ROTATION_CYCLE: PrompterRotationMode[] = ['auto', 0, 90, -90, 180];
+
 export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
   scriptText,
   settings,
-  aspectRatio,
-  phoneOrientation,
+  detectedAngle,
   resetToken,
   onUpdateSettings,
 }) => {
@@ -105,60 +105,76 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
     setProgress(0);
   };
 
-  // Adapt teleprompter orientation cleanly using mobile phone position when autoRotate is enabled
-  const effectiveOrientation: 'landscape' | 'portrait' = settings.autoRotate
-    ? phoneOrientation
-    : aspectRatio === '16:9'
-    ? 'landscape'
-    : 'portrait';
+  const cycleRotation = () => {
+    const currentIdx = ROTATION_CYCLE.indexOf(settings.rotationMode);
+    const next = ROTATION_CYCLE[(currentIdx + 1) % ROTATION_CYCLE.length];
+    onUpdateSettings({
+      rotationMode: next,
+      autoRotate: next === 'auto',
+    });
+  };
 
-  const isLandscape = effectiveOrientation === 'landscape';
+  // Resolve effective rotation angle in degrees
+  const activeAngle: 0 | 90 | -90 | 180 =
+    settings.rotationMode === 'auto' ? detectedAngle : settings.rotationMode;
+  const isSideways = activeAngle === 90 || activeAngle === -90;
 
-  const alignClass =
-    settings.verticalAlign === 'top'
-      ? isLandscape
-        ? 'top-2.5 sm:top-4'
-        : 'top-3 sm:top-4'
-      : settings.verticalAlign === 'center'
-      ? 'top-1/2 -translate-y-1/2'
-      : 'bottom-20 sm:bottom-24';
+  // Center when rotated sideways so the teleprompter fits cleanly without clipping off-screen
+  const positionStyle: React.CSSProperties = isSideways
+    ? {
+        top: '50%',
+        left: '50%',
+        width: 'min(74vh, 440px)',
+        height: 'min(76vw, 280px)',
+        transform: `translate(-50%, -50%) rotate(${activeAngle}deg)`,
+        backgroundColor: `rgba(9, 9, 11, ${settings.opacity})`,
+      }
+    : {
+        left: '50%',
+        top:
+          settings.verticalAlign === 'top'
+            ? '12px'
+            : settings.verticalAlign === 'center'
+            ? '50%'
+            : undefined,
+        bottom: settings.verticalAlign === 'bottom' ? '12px' : undefined,
+        width: `${Math.max(82, Math.min(96, settings.widthPercent + 16))}%`,
+        height: '38%',
+        maxHeight: '300px',
+        minHeight: '148px',
+        transform:
+          settings.verticalAlign === 'center'
+            ? `translate(-50%, -50%) rotate(${activeAngle}deg)`
+            : `translateX(-50%) rotate(${activeAngle}deg)`,
+        backgroundColor: `rgba(9, 9, 11, ${settings.opacity})`,
+      };
 
-  const containerHeightClass = isLandscape
-    ? 'h-[40%] max-h-[260px] min-h-[120px]'
-    : 'h-[36%] max-h-[320px] min-h-[150px]';
-
-  const effectiveWidth = isLandscape
-    ? Math.max(68, Math.min(94, settings.widthPercent + 10))
-    : Math.max(82, Math.min(96, settings.widthPercent + 18));
-
-  const effectiveFontSize = isLandscape
-    ? Math.max(18, Math.min(46, Math.round(settings.fontSizePx * 0.92)))
-    : Math.max(18, Math.min(44, Math.round(settings.fontSizePx * 0.85)));
-
-  const transformParts: string[] = [];
-  if (settings.mirrorX) transformParts.push('scaleX(-1)');
-  if (settings.mirrorY) transformParts.push('scaleY(-1)');
-  const mirrorTransform = transformParts.length > 0 ? transformParts.join(' ') : undefined;
+  const mirrorParts: string[] = [];
+  if (settings.mirrorX) mirrorParts.push('scaleX(-1)');
+  if (settings.mirrorY) mirrorParts.push('scaleY(-1)');
+  const mirrorTransform = mirrorParts.length > 0 ? mirrorParts.join(' ') : undefined;
 
   const paragraphs = scriptText
     .split(/\n+/)
     .map((line) => line.trim())
     .filter(Boolean);
 
+  const rotationLabel =
+    settings.rotationMode === 'auto'
+      ? `Auto ${activeAngle}°`
+      : `${settings.rotationMode}°`;
+
   return (
     <div
-      className={`pointer-events-auto absolute left-1/2 -translate-x-1/2 z-20 flex flex-col rounded-2xl border border-white/15 shadow-2xl backdrop-blur-xl transition-all duration-300 ${alignClass} ${containerHeightClass}`}
-      style={{
-        width: `${effectiveWidth}%`,
-        backgroundColor: `rgba(9, 9, 11, ${settings.opacity})`,
-      }}
+      className="pointer-events-auto absolute z-20 flex flex-col rounded-2xl border border-white/15 shadow-2xl backdrop-blur-xl transition-all duration-300"
+      style={positionStyle}
       onMouseEnter={() => setIsHovering(true)}
       onMouseLeave={() => setIsHovering(false)}
       onTouchStart={() => setIsHovering(true)}
       onTouchEnd={() => setIsHovering(false)}
     >
       {/* Top slim control bar */}
-      <div className="flex items-center justify-between gap-1.5 border-b border-white/10 px-2.5 py-1.5 text-[11px] text-zinc-200">
+      <div className="flex items-center justify-between gap-1 border-b border-white/10 px-2.5 py-1.5 text-[11px] text-zinc-200">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -183,7 +199,7 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
             <RotateCcw className="h-3 w-3" />
           </button>
 
-          <div className="ml-0.5 flex items-center gap-0.5 rounded-full bg-white/8 px-1.5 py-0.5 font-mono-nums text-[10px]">
+          <div className="flex items-center gap-0.5 rounded-full bg-white/8 px-1 py-0.5 font-mono-nums text-[10px]">
             <button
               type="button"
               onClick={() =>
@@ -194,7 +210,7 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
             >
               <Minus className="h-3 w-3" />
             </button>
-            <span className="min-w-[34px] text-center">{settings.speedPxPerSec}</span>
+            <span className="min-w-[28px] text-center">{settings.speedPxPerSec}</span>
             <button
               type="button"
               onClick={() =>
@@ -209,18 +225,25 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
         </div>
 
         <div className="flex items-center gap-1">
-          <span
-            className="hidden items-center gap-1 rounded-full bg-white/6 px-1.5 py-0.5 font-mono-nums text-[9px] uppercase text-zinc-300 sm:inline-flex"
-            title={`Teleprompter adapted to ${effectiveOrientation} orientation`}
+          {/* Manual / Auto Rotate Teleprompter Orientation Button */}
+          <button
+            type="button"
+            onClick={cycleRotation}
+            className={`inline-flex h-6 items-center gap-1 rounded-full px-2 font-mono-nums text-[10px] font-medium transition ${
+              settings.rotationMode === 'auto'
+                ? 'bg-[#69D8D4]/20 text-[#69D8D4]'
+                : 'bg-amber-400/20 text-amber-200'
+            }`}
+            title="Rotate teleprompter orientation (Auto / 0° / 90° / -90° / 180°)"
           >
-            <Smartphone
-              className={`h-2.5 w-2.5 transition-transform duration-300 ${
-                isLandscape ? '-rotate-90 text-emerald-300' : 'text-zinc-300'
-              }`}
-            />
-            {isLandscape ? 'Land' : 'Port'}
+            <RotateCw className="h-3 w-3" />
+            <span>{rotationLabel}</span>
+          </button>
+
+          <span className="hidden font-mono-nums text-[10px] text-zinc-400 sm:inline">
+            {progress}%
           </span>
-          <span className="font-mono-nums text-[10px] text-zinc-400">{progress}%</span>
+
           <button
             type="button"
             onClick={() => onUpdateSettings({ mirrorX: !settings.mirrorX })}
@@ -233,6 +256,7 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
           >
             <FlipHorizontal2 className="h-3 w-3" />
           </button>
+
           <button
             type="button"
             onClick={() => onUpdateSettings({ enabled: false, playing: false })}
@@ -257,7 +281,7 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
         <div
           ref={scrollContainerRef}
           onScroll={handleManualScroll}
-          className="prompter-mask h-full overflow-y-auto px-4 sm:px-7"
+          className="prompter-mask h-full overflow-y-auto px-4 sm:px-6"
           style={{
             transform: mirrorTransform,
           }}
@@ -267,7 +291,7 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
             <div
               className="space-y-4 font-semibold leading-[1.42] tracking-[-0.01em] text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
               style={{
-                fontSize: `${effectiveFontSize}px`,
+                fontSize: `${Math.max(18, Math.min(44, Math.round(settings.fontSizePx * 0.9)))}px`,
               }}
             >
               {paragraphs.map((line, i) => (
