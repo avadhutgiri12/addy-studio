@@ -27,7 +27,9 @@ export function selectBestCodec(): CodecChoice {
 
 /**
  * Draw video frame onto the target canvas with center-crop (object-fit: cover),
- * optional horizontal mirroring, CSS color filter, and radial vignette.
+ * smooth high-quality scaling, optional digital zoom, horizontal mirroring
+ * (only when enabled — disabled automatically for back cameras), CSS color filter,
+ * and optional radial vignette.
  */
 export function drawVideoFrameToCanvas(
   ctx: CanvasRenderingContext2D,
@@ -38,6 +40,7 @@ export function drawVideoFrameToCanvas(
     mirror: boolean;
     filter: string;
     vignette: number;
+    digitalZoom: number;
   }
 ): void {
   const vw = video.videoWidth;
@@ -47,27 +50,36 @@ export function drawVideoFrameToCanvas(
   const videoAspect = vw / vh;
   const targetAspect = targetW / targetH;
 
-  let sx = 0;
-  let sy = 0;
-  let sw = vw;
-  let sh = vh;
+  let baseSw = vw;
+  let baseSh = vh;
 
   if (videoAspect > targetAspect) {
     // Source is wider than target — crop left/right
-    sw = vh * targetAspect;
-    sx = (vw - sw) / 2;
+    baseSw = vh * targetAspect;
   } else {
     // Source is taller than target — crop top/bottom
-    sh = vw / targetAspect;
-    sy = (vh - sh) / 2;
+    baseSh = vw / targetAspect;
   }
 
+  // Apply digital zoom inside the base crop box
+  const zoom = Math.max(1, Math.min(6, options.digitalZoom || 1));
+  const sw = baseSw / zoom;
+  const sh = baseSh / zoom;
+  const sx = (vw - sw) / 2;
+  const sy = (vh - sh) / 2;
+
   ctx.save();
-  ctx.filter = options.filter || 'none';
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.filter = options.filter && options.filter !== 'brightness(1.00) contrast(1.00) saturate(1.00)'
+    ? options.filter
+    : 'none';
+
   if (options.mirror) {
     ctx.translate(targetW, 0);
     ctx.scale(-1, 1);
   }
+
   ctx.drawImage(video, sx, sy, sw, sh, 0, 0, targetW, targetH);
   ctx.restore();
 
@@ -91,7 +103,6 @@ export function drawVideoFrameToCanvas(
 
 /**
  * Animated studio fallback pattern when no physical camera is attached.
- * Lets users verify 16:9 / 9:16 1080p 30fps recording & teleprompter sync immediately.
  */
 export function drawDemoFrameToCanvas(
   ctx: CanvasRenderingContext2D,
@@ -102,10 +113,18 @@ export function drawDemoFrameToCanvas(
     filter: string;
     vignette: number;
     label: string;
+    digitalZoom: number;
   }
 ): void {
   ctx.save();
   ctx.filter = options.filter || 'none';
+
+  const zoom = Math.max(1, Math.min(4, options.digitalZoom || 1));
+  if (zoom > 1.001) {
+    ctx.translate(targetW / 2, targetH / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-targetW / 2, -targetH / 2);
+  }
 
   const cx = targetW * (0.5 + 0.14 * Math.sin(timeSec * 0.45));
   const cy = targetH * (0.45 + 0.1 * Math.cos(timeSec * 0.35));
@@ -116,7 +135,6 @@ export function drawDemoFrameToCanvas(
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, targetW, targetH);
 
-  // Subtle moving studio accent orbs
   const orbX = targetW * (0.72 + 0.08 * Math.cos(timeSec * 0.6));
   const orbY = targetH * (0.28 + 0.08 * Math.sin(timeSec * 0.5));
   const orb = ctx.createRadialGradient(orbX, orbY, 10, orbX, orbY, Math.min(targetW, targetH) * 0.35);
@@ -125,8 +143,7 @@ export function drawDemoFrameToCanvas(
   ctx.fillStyle = orb;
   ctx.fillRect(0, 0, targetW, targetH);
 
-  // Minimal studio grid lines
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
   ctx.lineWidth = 2;
   const step = 120;
   for (let x = 0; x <= targetW; x += step) {
@@ -142,14 +159,13 @@ export function drawDemoFrameToCanvas(
     ctx.stroke();
   }
 
-  // Subtle live framing badge inside demo feed
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.font = '600 28px Inter, system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText('DEMO STUDIO FEED', targetW / 2, targetH - 110);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
   ctx.font = '500 22px JetBrains Mono, monospace';
-  ctx.fillText(`${options.label}  •  ${timeSec.toFixed(1)}s`, targetW / 2, targetH - 72);
+  ctx.fillText(`${options.label}  •  ${zoom.toFixed(1)}×`, targetW / 2, targetH - 72);
 
   ctx.restore();
 

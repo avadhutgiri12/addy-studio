@@ -7,13 +7,15 @@ import {
   EyeOff,
   Minus,
   Plus,
+  Smartphone,
 } from 'lucide-react';
-import { AspectRatioMode, TeleprompterSettings } from '../types/studio';
+import { AspectRatioMode, PhoneOrientation, TeleprompterSettings } from '../types/studio';
 
 interface TeleprompterOverlayProps {
   scriptText: string;
   settings: TeleprompterSettings;
   aspectRatio: AspectRatioMode;
+  phoneOrientation: PhoneOrientation;
   resetToken: number;
   onUpdateSettings: (patch: Partial<TeleprompterSettings>) => void;
 }
@@ -22,6 +24,7 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
   scriptText,
   settings,
   aspectRatio,
+  phoneOrientation,
   resetToken,
   onUpdateSettings,
 }) => {
@@ -102,20 +105,35 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
     setProgress(0);
   };
 
+  // Adapt teleprompter orientation cleanly using mobile phone position when autoRotate is enabled
+  const effectiveOrientation: 'landscape' | 'portrait' = settings.autoRotate
+    ? phoneOrientation
+    : aspectRatio === '16:9'
+    ? 'landscape'
+    : 'portrait';
+
+  const isLandscape = effectiveOrientation === 'landscape';
+
   const alignClass =
     settings.verticalAlign === 'top'
-      ? 'top-4'
+      ? isLandscape
+        ? 'top-2.5 sm:top-4'
+        : 'top-3 sm:top-4'
       : settings.verticalAlign === 'center'
       ? 'top-1/2 -translate-y-1/2'
-      : 'bottom-20';
+      : 'bottom-20 sm:bottom-24';
 
-  const containerHeightClass =
-    aspectRatio === '9:16' ? 'h-[42%] max-h-[340px]' : 'h-[46%] max-h-[300px]';
+  const containerHeightClass = isLandscape
+    ? 'h-[40%] max-h-[260px] min-h-[120px]'
+    : 'h-[36%] max-h-[320px] min-h-[150px]';
 
-  const effectiveWidth =
-    aspectRatio === '9:16'
-      ? Math.max(75, Math.min(96, settings.widthPercent + 14))
-      : settings.widthPercent;
+  const effectiveWidth = isLandscape
+    ? Math.max(68, Math.min(94, settings.widthPercent + 10))
+    : Math.max(82, Math.min(96, settings.widthPercent + 18));
+
+  const effectiveFontSize = isLandscape
+    ? Math.max(18, Math.min(46, Math.round(settings.fontSizePx * 0.92)))
+    : Math.max(18, Math.min(44, Math.round(settings.fontSizePx * 0.85)));
 
   const transformParts: string[] = [];
   if (settings.mirrorX) transformParts.push('scaleX(-1)');
@@ -129,56 +147,60 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
 
   return (
     <div
-      className={`pointer-events-auto absolute left-1/2 -translate-x-1/2 z-20 flex flex-col rounded-2xl border border-white/15 shadow-2xl backdrop-blur-md transition-all duration-200 ${alignClass} ${containerHeightClass}`}
+      className={`pointer-events-auto absolute left-1/2 -translate-x-1/2 z-20 flex flex-col rounded-2xl border border-white/15 shadow-2xl backdrop-blur-xl transition-all duration-300 ${alignClass} ${containerHeightClass}`}
       style={{
         width: `${effectiveWidth}%`,
         backgroundColor: `rgba(9, 9, 11, ${settings.opacity})`,
       }}
       onMouseEnter={() => setIsHovering(true)}
       onMouseLeave={() => setIsHovering(false)}
+      onTouchStart={() => setIsHovering(true)}
+      onTouchEnd={() => setIsHovering(false)}
     >
-      {/* Top mini control bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5 text-[11px] text-zinc-300">
-        <div className="flex items-center gap-1.5">
+      {/* Top slim control bar */}
+      <div className="flex items-center justify-between gap-1.5 border-b border-white/10 px-2.5 py-1.5 text-[11px] text-zinc-200">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => onUpdateSettings({ playing: !settings.playing })}
-            className={`flex h-6 items-center gap-1 rounded-md px-2 font-medium transition ${
+            className={`flex h-6 items-center gap-1 rounded-full px-2.5 font-medium transition ${
               settings.playing
-                ? 'bg-rose-500/25 text-rose-200 hover:bg-rose-500/35'
-                : 'bg-white/10 text-white hover:bg-white/20'
+                ? 'bg-rose-500/30 text-rose-100 hover:bg-rose-500/40'
+                : 'bg-white/12 text-white hover:bg-white/20'
             }`}
             title="Play / Pause Teleprompter (Space)"
           >
             {settings.playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-            <span>{settings.playing ? (isHovering ? 'Paused (hover)' : 'Scrolling') : 'Start'}</span>
+            <span>{settings.playing ? (isHovering ? 'Hold' : 'Live') : 'Play'}</span>
           </button>
+
           <button
             type="button"
             onClick={handleReset}
-            className="flex h-6 w-6 items-center justify-center rounded-md bg-white/5 text-zinc-300 hover:bg-white/15 hover:text-white"
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-white/8 text-zinc-300 hover:bg-white/18 hover:text-white"
             title="Reset to top"
           >
             <RotateCcw className="h-3 w-3" />
           </button>
-          <div className="ml-1 flex items-center gap-1 rounded-md bg-white/5 px-1.5 py-0.5 font-mono-nums text-[10px]">
+
+          <div className="ml-0.5 flex items-center gap-0.5 rounded-full bg-white/8 px-1.5 py-0.5 font-mono-nums text-[10px]">
             <button
               type="button"
               onClick={() =>
                 onUpdateSettings({ speedPxPerSec: Math.max(15, settings.speedPxPerSec - 8) })
               }
-              className="hover:text-white"
+              className="rounded-full p-0.5 hover:bg-white/10 hover:text-white"
               title="Slower ([)"
             >
               <Minus className="h-3 w-3" />
             </button>
-            <span className="min-w-[42px] text-center">{settings.speedPxPerSec}px/s</span>
+            <span className="min-w-[34px] text-center">{settings.speedPxPerSec}</span>
             <button
               type="button"
               onClick={() =>
                 onUpdateSettings({ speedPxPerSec: Math.min(160, settings.speedPxPerSec + 8) })
               }
-              className="hover:text-white"
+              className="rounded-full p-0.5 hover:bg-white/10 hover:text-white"
               title="Faster (])"
             >
               <Plus className="h-3 w-3" />
@@ -186,26 +208,35 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <span className="hidden font-mono-nums text-[10px] text-zinc-400 sm:inline">
-            {progress}%
+        <div className="flex items-center gap-1">
+          <span
+            className="hidden items-center gap-1 rounded-full bg-white/6 px-1.5 py-0.5 font-mono-nums text-[9px] uppercase text-zinc-300 sm:inline-flex"
+            title={`Teleprompter adapted to ${effectiveOrientation} orientation`}
+          >
+            <Smartphone
+              className={`h-2.5 w-2.5 transition-transform duration-300 ${
+                isLandscape ? '-rotate-90 text-emerald-300' : 'text-zinc-300'
+              }`}
+            />
+            {isLandscape ? 'Land' : 'Port'}
           </span>
+          <span className="font-mono-nums text-[10px] text-zinc-400">{progress}%</span>
           <button
             type="button"
             onClick={() => onUpdateSettings({ mirrorX: !settings.mirrorX })}
-            className={`flex h-6 w-6 items-center justify-center rounded-md transition ${
+            className={`flex h-6 w-6 items-center justify-center rounded-full transition ${
               settings.mirrorX
                 ? 'bg-sky-500/30 text-sky-200'
-                : 'bg-white/5 text-zinc-400 hover:bg-white/15 hover:text-white'
+                : 'bg-white/8 text-zinc-400 hover:bg-white/18 hover:text-white'
             }`}
-            title="Mirror horizontally (beam-splitter rig)"
+            title="Mirror text horizontally"
           >
             <FlipHorizontal2 className="h-3 w-3" />
           </button>
           <button
             type="button"
             onClick={() => onUpdateSettings({ enabled: false, playing: false })}
-            className="flex h-6 w-6 items-center justify-center rounded-md bg-white/5 text-zinc-400 hover:bg-white/15 hover:text-white"
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-white/8 text-zinc-400 hover:bg-white/18 hover:text-white"
             title="Hide teleprompter (T)"
           >
             <EyeOff className="h-3 w-3" />
@@ -217,27 +248,26 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
       <div className="relative flex-1 overflow-hidden">
         {settings.showGuideBar && (
           <div className="pointer-events-none absolute inset-x-0 top-[28%] z-10 flex items-center">
-            <div className="h-0.5 w-2 rounded-r bg-rose-400/90" />
-            <div className="h-11 flex-1 border-y border-rose-400/25 bg-rose-400/10" />
-            <div className="h-0.5 w-2 rounded-l bg-rose-400/90" />
+            <div className="h-0.5 w-2.5 rounded-r bg-rose-400" />
+            <div className="h-10 flex-1 border-y border-rose-400/25 bg-rose-500/10" />
+            <div className="h-0.5 w-2.5 rounded-l bg-rose-400" />
           </div>
         )}
 
         <div
           ref={scrollContainerRef}
           onScroll={handleManualScroll}
-          className="prompter-mask h-full overflow-y-auto px-5 sm:px-7"
+          className="prompter-mask h-full overflow-y-auto px-4 sm:px-7"
           style={{
             transform: mirrorTransform,
           }}
         >
-          {/* Top spacer so first line starts right inside the guide bar */}
-          <div className="h-[26%]" />
+          <div className="h-[24%]" />
           {paragraphs.length > 0 ? (
             <div
-              className="space-y-5 font-semibold leading-[1.45] tracking-[-0.01em] text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]"
+              className="space-y-4 font-semibold leading-[1.42] tracking-[-0.01em] text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
               style={{
-                fontSize: `${settings.fontSizePx}px`,
+                fontSize: `${effectiveFontSize}px`,
               }}
             >
               {paragraphs.map((line, i) => (
@@ -246,10 +276,9 @@ export const TeleprompterOverlay: React.FC<TeleprompterOverlayProps> = ({
             </div>
           ) : (
             <p className="text-center text-sm font-normal text-zinc-400">
-              Write or paste your script in the Script panel to start prompting.
+              Tap Script below to paste or write your talking points.
             </p>
           )}
-          {/* Bottom spacer so final line can scroll up to reading eye-line */}
           <div className="h-[68%]" />
         </div>
       </div>

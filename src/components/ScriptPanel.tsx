@@ -44,7 +44,6 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
-      {/* Script Selector */}
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -53,7 +52,7 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
           <button
             type="button"
             onClick={onCreateScript}
-            className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-700"
+            className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-700"
           >
             <Plus className="h-3 w-3" />
             New
@@ -68,7 +67,7 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
                 key={script.id}
                 type="button"
                 onClick={() => onSelectScript(script.id)}
-                className={`max-w-[160px] truncate rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`max-w-[170px] truncate rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                   active
                     ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
                     : 'border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
@@ -81,7 +80,6 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
         </div>
       </section>
 
-      {/* Active Script Editor */}
       {activeScript && (
         <section className="flex flex-col gap-2">
           <div className="flex items-center gap-2">
@@ -108,7 +106,7 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
             value={activeScript.content}
             onChange={(e) => onUpdateScript(activeScript.id, { content: e.target.value })}
             placeholder="Paste or type your talking script here..."
-            rows={8}
+            rows={7}
             className="w-full resize-y rounded-xl border border-zinc-800 bg-zinc-900/90 p-3 text-sm leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none focus:border-rose-500/50"
           />
 
@@ -121,7 +119,6 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
         </section>
       )}
 
-      {/* Teleprompter Controls */}
       <section className="space-y-4 rounded-xl border border-zinc-800/80 bg-zinc-900/50 p-3.5">
         <div className="flex items-center justify-between">
           <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-300">
@@ -157,7 +154,6 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
           </div>
         </div>
 
-        {/* Sliders */}
         <div className="space-y-3">
           <div className="space-y-1">
             <div className="flex justify-between text-[11px]">
@@ -182,7 +178,7 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
             </div>
             <input
               type="range"
-              min={20}
+              min={18}
               max={56}
               step={1}
               value={settings.fontSizePx}
@@ -217,7 +213,7 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
             <input
               type="range"
               min={45}
-              max={95}
+              max={96}
               step={5}
               value={settings.widthPercent}
               onChange={(e) => onUpdateSettings({ widthPercent: Number(e.target.value) })}
@@ -226,7 +222,6 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
           </div>
         </div>
 
-        {/* Position & Mirror */}
         <div className="grid grid-cols-2 gap-2 pt-1">
           <div className="flex items-center gap-1 rounded-lg bg-zinc-950/80 p-1">
             {[
@@ -282,8 +277,16 @@ export const ScriptPanel: React.FC<ScriptPanelProps> = ({
           </div>
         </div>
 
-        {/* Toggle rows */}
         <div className="space-y-2 border-t border-zinc-800/80 pt-3 text-xs">
+          <label className="flex cursor-pointer items-center justify-between text-zinc-300">
+            <span>Auto-rotate with phone</span>
+            <input
+              type="checkbox"
+              checked={settings.autoRotate}
+              onChange={(e) => onUpdateSettings({ autoRotate: e.target.checked })}
+              className="h-4 w-4 accent-rose-500"
+            />
+          </label>
           <label className="flex cursor-pointer items-center justify-between text-zinc-300">
             <span>Reading guide bar</span>
             <input

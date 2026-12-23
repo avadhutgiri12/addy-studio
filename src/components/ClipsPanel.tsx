@@ -25,7 +25,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({
         <div className="space-y-1">
           <p className="text-sm font-medium text-zinc-200">No takes yet</p>
           <p className="text-xs leading-relaxed text-zinc-500">
-            Hit the record button or press <kbd className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono-nums text-[10px] text-zinc-300">R</kbd> to record 1080p 30fps video in 16:9 or 9:16.
+            Tap the red shutter button to record crisp 1080p 30fps video in 16:9 or 9:16.
           </p>
         </div>
       </div>
@@ -34,11 +34,9 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto p-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Recorded Takes ({clips.length})
-        </h3>
-      </div>
+      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+        Recorded Takes ({clips.length})
+      </h3>
 
       <div className="space-y-2.5">
         {clips.map((clip) => (
@@ -53,9 +51,7 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({
             >
               <video
                 src={clip.url}
-                className={`max-h-36 w-full object-contain ${
-                  clip.aspectRatio === '9:16' ? 'bg-zinc-950' : ''
-                }`}
+                className="max-h-36 w-full object-contain"
                 muted
                 preload="metadata"
               />
@@ -67,6 +63,11 @@ export const ClipsPanel: React.FC<ClipsPanelProps> = ({
               <span className="absolute left-2 top-2 rounded-md bg-black/70 px-1.5 py-0.5 font-mono-nums text-[10px] font-semibold text-white backdrop-blur-sm">
                 {clip.aspectRatio}
               </span>
+              {clip.nativeDirect && (
+                <span className="absolute right-2 top-2 rounded-md bg-emerald-500/80 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-zinc-950">
+                  Native
+                </span>
+              )}
               <span className="absolute bottom-2 right-2 rounded-md bg-black/70 px-1.5 py-0.5 font-mono-nums text-[10px] text-zinc-200 backdrop-blur-sm">
                 {formatDuration(clip.durationSec)}
               </span>

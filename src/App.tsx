@@ -5,27 +5,35 @@ import {
   Film,
   FlipHorizontal2,
   Grid3X3,
+  Lock,
   Mic,
   MicOff,
+  Minus,
   Monitor,
   PanelRightClose,
   PanelRightOpen,
   Pause,
   Play,
+  Plus,
   RectangleHorizontal,
   RectangleVertical,
+  RotateCw,
   ScrollText,
   SlidersHorizontal,
   Sparkles,
   Square,
+  SwitchCamera,
   Timer,
+  X,
 } from 'lucide-react';
 import {
   AspectRatioMode,
+  CameraFacing,
   ColorAdjustments,
   FilterPresetId,
   GridOverlayMode,
   InspectorTab,
+  PhoneOrientation,
   RECORDING_PROFILES,
   RecordedClip,
   RecordingState,
@@ -50,8 +58,8 @@ const INITIAL_PROMPTER: TeleprompterSettings = {
   enabled: true,
   playing: false,
   speedPxPerSec: 42,
-  fontSizePx: 28,
-  opacity: 0.62,
+  fontSizePx: 26,
+  opacity: 0.58,
   widthPercent: 72,
   verticalAlign: 'top',
   mirrorX: false,
@@ -59,16 +67,57 @@ const INITIAL_PROMPTER: TeleprompterSettings = {
   showGuideBar: true,
   autoStartOnRecord: true,
   autoResetOnRecord: true,
+  autoRotate: true,
 };
+
+function detectPhoneOrientation(): PhoneOrientation {
+  if (typeof window === 'undefined') return 'portrait';
+  if (window.screen?.orientation?.type) {
+    return window.screen.orientation.type.startsWith('landscape') ? 'landscape' : 'portrait';
+  }
+  return window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+}
+
+function isNeutralAdjustments(a: ColorAdjustments): boolean {
+  return (
+    Math.abs(a.brightness - 1) < 0.01 &&
+    Math.abs(a.contrast - 1) < 0.01 &&
+    Math.abs(a.saturation - 1) < 0.01 &&
+    a.vignette < 0.01
+  );
+}
+
+interface ZoomCapabilities {
+  supported: boolean;
+  min: number;
+  max: number;
+  step: number;
+}
 
 export function App() {
   // Core studio mode
-  const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>('16:9');
+  const [phoneOrientation, setPhoneOrientation] = useState<PhoneOrientation>(() =>
+    detectPhoneOrientation()
+  );
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>(() =>
+    detectPhoneOrientation() === 'landscape' ? '16:9' : '9:16'
+  );
   const [gridMode, setGridMode] = useState<GridOverlayMode>('off');
-  const [mirrorCamera, setMirrorCamera] = useState(true);
+  const [cameraFacing, setCameraFacing] = useState<CameraFacing>('user');
+  const [mirrorCamera, setMirrorCamera] = useState(true); // true ONLY for front camera by default
   const [countdownSetting, setCountdownSetting] = useState<0 | 3 | 5>(3);
   const [micMuted, setMicMuted] = useState(false);
   const [useDemoFeed, setUseDemoFeed] = useState(false);
+
+  // Zoom state (hardware optical/sensor zoom when available, smooth digital fallback)
+  const [zoom, setZoom] = useState(1);
+  const [showZoomSlider, setShowZoomSlider] = useState(false);
+  const [hwZoom, setHwZoom] = useState<ZoomCapabilities>({
+    supported: false,
+    min: 1,
+    max: 4,
+    step: 0.1,
+  });
 
   // Device state
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
@@ -77,6 +126,7 @@ export function App() {
   const [selectedAudioId, setSelectedAudioId] = useState<string>('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
+  const [nativeInfo, setNativeInfo] = useState<string>('');
   const [audioLevel, setAudioLevel] = useState(0);
 
   // Filters
@@ -96,8 +146,9 @@ export function App() {
   const [clips, setClips] = useState<RecordedClip[]>([]);
   const [previewClip, setPreviewClip] = useState<RecordedClip | null>(null);
 
-  // UI chrome
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  // UI chrome: desktop side inspector open vs mobile slide-up bottom sheet
+  const [desktopInspectorOpen, setDesktopInspectorOpen] = useState(true);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('script');
 
   // Refs for streaming/compositing
@@ -114,6 +165,20 @@ export function App() {
   const pauseStartedAtRef = useRef<number | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
 
+  const codecInfo = useMemo(() => selectBestCodec(), []);
+  const profile = RECORDING_PROFILES[aspectRatio];
+  const activeScript = scripts.find((s) => s.id === activeScriptId) ?? scripts[0];
+
+  // If no filters, no mirror, and no extra digital zoom, bypass Canvas and record RAW native stream!
+  const digitalZoom = hwZoom.supported ? 1 : Math.max(1, zoom);
+  const isDefaultColor = activePreset === 'neutral' && isNeutralAdjustments(adjustments);
+  const canUseDirectNative =
+    !useDemoFeed &&
+    isDefaultColor &&
+    !mirrorCamera &&
+    digitalZoom <= 1.01 &&
+    Boolean(streamRef.current?.getVideoTracks().length);
+
   // Latest render params stored in ref so animation loop stays lock-free
   const renderParamsRef = useRef({
     aspectRatio,
@@ -121,11 +186,8 @@ export function App() {
     filterString: buildCanvasFilter(activePreset, adjustments),
     vignette: adjustments.vignette,
     useDemoFeed,
+    digitalZoom,
   });
-
-  const codecInfo = useMemo(() => selectBestCodec(), []);
-  const profile = RECORDING_PROFILES[aspectRatio];
-  const activeScript = scripts.find((s) => s.id === activeScriptId) ?? scripts[0];
 
   useEffect(() => {
     renderParamsRef.current = {
@@ -134,13 +196,40 @@ export function App() {
       filterString: buildCanvasFilter(activePreset, adjustments),
       vignette: adjustments.vignette,
       useDemoFeed,
+      digitalZoom,
     };
-  }, [aspectRatio, mirrorCamera, activePreset, adjustments, useDemoFeed]);
+  }, [aspectRatio, mirrorCamera, activePreset, adjustments, useDemoFeed, digitalZoom]);
 
   // Persist scripts
   useEffect(() => {
     saveScripts(scripts);
   }, [scripts]);
+
+  // Listen to physical mobile phone orientation changes
+  useEffect(() => {
+    const handleOrientationChange = () => {
+      const next = detectPhoneOrientation();
+      setPhoneOrientation(next);
+    };
+
+    const mql = window.matchMedia?.('(orientation: landscape)');
+    window.addEventListener('resize', handleOrientationChange);
+    window.screen?.orientation?.addEventListener?.('change', handleOrientationChange);
+    mql?.addEventListener?.('change', handleOrientationChange);
+
+    return () => {
+      window.removeEventListener('resize', handleOrientationChange);
+      window.screen?.orientation?.removeEventListener?.('change', handleOrientationChange);
+      mql?.removeEventListener?.('change', handleOrientationChange);
+    };
+  }, []);
+
+  // Automatically adapt recording aspect ratio when phone rotates (only while idle & autoRotate ON)
+  useEffect(() => {
+    if (!prompter.autoRotate) return;
+    if (recordingState !== 'idle') return;
+    setAspectRatio(phoneOrientation === 'landscape' ? '16:9' : '9:16');
+  }, [phoneOrientation, prompter.autoRotate, recordingState]);
 
   // Enumerate cameras & mics
   const refreshDevices = useCallback(async () => {
@@ -151,12 +240,11 @@ export function App() {
       const mics = devices.filter((d) => d.kind === 'audioinput');
       setVideoDevices(cams);
       setAudioDevices(mics);
-      if (!selectedVideoId && cams[0]) setSelectedVideoId(cams[0].deviceId);
       if (!selectedAudioId && mics[0]) setSelectedAudioId(mics[0].deviceId);
     } catch {
       // Ignore device listing errors
     }
-  }, [selectedAudioId, selectedVideoId]);
+  }, [selectedAudioId]);
 
   // Stop active camera stream
   const stopMediaStream = useCallback(() => {
@@ -174,19 +262,22 @@ export function App() {
     }
     setCameraReady(false);
     setAudioLevel(0);
+    setNativeInfo('');
+    setHwZoom({ supported: false, min: 1, max: 4, step: 0.1 });
   }, []);
 
-  // Start camera & mic with ideal 1080p 30fps constraints
+  // Start camera & mic with high native original quality constraints
   const startCamera = useCallback(async () => {
     if (useDemoFeed) {
       stopMediaStream();
       setCameraError(null);
       setCameraReady(true);
+      setNativeInfo('Demo Feed');
       return;
     }
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera API unavailable in this browser. Using Demo Studio Feed.');
+      setCameraError('Camera API unavailable. Using Demo Studio Feed.');
       setUseDemoFeed(true);
       return;
     }
@@ -194,12 +285,11 @@ export function App() {
     stopMediaStream();
     setCameraError(null);
 
-    const target = RECORDING_PROFILES[aspectRatio];
     const videoConstraints: MediaTrackConstraints = {
-      width: { ideal: target.width },
-      height: { ideal: target.height },
-      frameRate: { ideal: 30, max: 30 },
-      ...(selectedVideoId ? { deviceId: { exact: selectedVideoId } } : { facingMode: 'user' }),
+      width: { ideal: 1920, min: 640 },
+      height: { ideal: 1080, min: 480 },
+      frameRate: { ideal: 30 },
+      ...(selectedVideoId ? { deviceId: { exact: selectedVideoId } } : { facingMode: { ideal: cameraFacing } }),
     };
 
     const audioConstraints: MediaTrackConstraints = {
@@ -217,7 +307,61 @@ export function App() {
 
       streamRef.current = stream;
 
-      // Apply current mute state
+      const vTrack = stream.getVideoTracks()[0];
+      if (vTrack) {
+        const settings = vTrack.getSettings();
+        if (settings.width && settings.height) {
+          const fpsLabel = settings.frameRate ? ` • ${Math.round(settings.frameRate)}fps` : '';
+          setNativeInfo(`${settings.width}×${settings.height}${fpsLabel}`);
+        }
+
+        // Detect actual facing mode & auto-fix mirroring so back camera is NEVER inverted
+        const actualFacing = settings.facingMode;
+        const labelLower = (vTrack.label || '').toLowerCase();
+        const isBack =
+          actualFacing === 'environment' ||
+          labelLower.includes('back') ||
+          labelLower.includes('rear') ||
+          labelLower.includes('environment') ||
+          (!actualFacing && cameraFacing === 'environment');
+
+        setMirrorCamera(!isBack);
+
+        // Read hardware zoom capabilities if supported by Android/mobile browser
+        try {
+          const caps = vTrack.getCapabilities?.() as MediaTrackCapabilities & {
+            zoom?: { min: number; max: number; step: number };
+            focusMode?: string[];
+            exposureMode?: string[];
+            whiteBalanceMode?: string[];
+          };
+
+          if (caps?.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max > caps.zoom.min) {
+            setHwZoom({
+              supported: true,
+              min: Math.max(0.5, Number(caps.zoom.min.toFixed(2))),
+              max: Math.min(8, Number(caps.zoom.max.toFixed(2))),
+              step: caps.zoom.step || 0.1,
+            });
+          } else {
+            setHwZoom({ supported: false, min: 1, max: 4, step: 0.1 });
+          }
+
+          // Hint continuous focus/exposure/white-balance for cleaner, less grainy video
+          const advanced: Record<string, unknown> = {};
+          if (caps?.focusMode?.includes('continuous')) advanced.focusMode = 'continuous';
+          if (caps?.exposureMode?.includes('continuous')) advanced.exposureMode = 'continuous';
+          if (caps?.whiteBalanceMode?.includes('continuous')) advanced.whiteBalanceMode = 'continuous';
+          if (Object.keys(advanced).length > 0) {
+            await vTrack.applyConstraints({
+              advanced: [advanced as MediaTrackConstraintSet],
+            }).catch(() => {});
+          }
+        } catch {
+          setHwZoom({ supported: false, min: 1, max: 4, step: 0.1 });
+        }
+      }
+
       stream.getAudioTracks().forEach((t) => {
         t.enabled = !micMuted;
       });
@@ -227,9 +371,11 @@ export function App() {
         await videoRef.current.play().catch(() => {});
       }
 
-      // Setup Web Audio analyser for live mic level meter
+      // Live Web Audio analyser
       try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         const audioCtx = new AudioCtx();
         const src = audioCtx.createMediaStreamSource(stream);
         const analyser = audioCtx.createAnalyser();
@@ -245,15 +391,13 @@ export function App() {
       await refreshDevices();
     } catch (err) {
       const msg =
-        err instanceof Error
-          ? err.message
-          : 'Unable to access camera/microphone.';
+        err instanceof Error ? err.message : 'Unable to access camera/microphone.';
       setCameraError(msg);
       setCameraReady(false);
     }
-  }, [aspectRatio, micMuted, refreshDevices, selectedAudioId, selectedVideoId, stopMediaStream, useDemoFeed]);
+  }, [cameraFacing, micMuted, refreshDevices, selectedAudioId, selectedVideoId, stopMediaStream, useDemoFeed]);
 
-  // Boot camera when mount / device / aspectRatio / demo changes (only when not recording)
+  // Restart camera when facing / device / demo changes while not recording
   useEffect(() => {
     if (recordingState === 'recording' || recordingState === 'paused') return;
     startCamera();
@@ -261,7 +405,20 @@ export function App() {
       stopMediaStream();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedVideoId, selectedAudioId, aspectRatio, useDemoFeed]);
+  }, [cameraFacing, selectedVideoId, selectedAudioId, useDemoFeed]);
+
+  // Apply hardware zoom constraint dynamically when zoom slider/pills change
+  useEffect(() => {
+    if (!hwZoom.supported || !streamRef.current) return;
+    const vTrack = streamRef.current.getVideoTracks()[0];
+    if (!vTrack) return;
+    const clamped = Math.max(hwZoom.min, Math.min(hwZoom.max, zoom));
+    vTrack
+      .applyConstraints({
+        advanced: [{ zoom: clamped } as unknown as MediaTrackConstraintSet],
+      })
+      .catch(() => {});
+  }, [zoom, hwZoom]);
 
   // Sync mute state without restarting camera
   useEffect(() => {
@@ -293,7 +450,7 @@ export function App() {
     return () => cancelAnimationFrame(rafId);
   }, [micMuted]);
 
-  // 30fps Canvas compositor loop (strict 1920x1080 or 1080x1920 output)
+  // High-quality 30fps Canvas compositor loop
   useEffect(() => {
     let rafId = 0;
     const startTs = performance.now();
@@ -315,12 +472,14 @@ export function App() {
               mirror: params.mirrorCamera,
               filter: params.filterString,
               vignette: params.vignette,
+              digitalZoom: params.digitalZoom,
             });
           } else {
             drawDemoFrameToCanvas(ctx, prof.width, prof.height, (now - startTs) / 1000, {
               filter: params.filterString,
               vignette: params.vignette,
               label: `${prof.width}×${prof.height} • 30fps`,
+              digitalZoom: params.digitalZoom,
             });
           }
         }
@@ -332,12 +491,44 @@ export function App() {
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  // Helper: update teleprompter settings
+  // Switch front / back camera cleanly (auto-fixes mirroring!)
+  const handleFlipCamera = useCallback(() => {
+    if (useDemoFeed) return;
+    setSelectedVideoId('');
+    setZoom(1);
+    setCameraFacing((prev) => {
+      const next: CameraFacing = prev === 'user' ? 'environment' : 'user';
+      setMirrorCamera(next === 'user');
+      return next;
+    });
+  }, [useDemoFeed]);
+
+  // Zoom helper
+  const updateZoom = useCallback(
+    (nextZoom: number) => {
+      const minZ = hwZoom.supported ? hwZoom.min : 1;
+      const maxZ = hwZoom.supported ? hwZoom.max : 4;
+      setZoom(Number(Math.max(minZ, Math.min(maxZ, nextZoom)).toFixed(2)));
+    },
+    [hwZoom]
+  );
+
+  // Quick zoom preset pills
+  const zoomPresets = useMemo(() => {
+    const list: number[] = [];
+    if (hwZoom.supported && hwZoom.min <= 0.65) list.push(Number(hwZoom.min.toFixed(1)));
+    list.push(1);
+    const maxZ = hwZoom.supported ? hwZoom.max : 4;
+    if (maxZ >= 1.5) list.push(1.5);
+    if (maxZ >= 2) list.push(2);
+    if (maxZ >= 3) list.push(3);
+    return list;
+  }, [hwZoom]);
+
   const updatePrompter = useCallback((patch: Partial<TeleprompterSettings>) => {
     setPrompter((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  // Script CRUD
   const handleCreateScript = useCallback(() => {
     const id = `script-${Date.now()}`;
     const newScript: ScriptItem = {
@@ -372,7 +563,6 @@ export function App() {
     []
   );
 
-  // Filter selection
   const handleSelectPreset = useCallback((presetId: FilterPresetId) => {
     setActivePreset(presetId);
     const preset = FILTER_PRESETS.find((p) => p.id === presetId);
@@ -387,7 +577,6 @@ export function App() {
     setAdjustments(DEFAULT_ADJUSTMENTS);
   }, []);
 
-  // Recording elapsed timer
   const startElapsedTimer = useCallback(() => {
     if (elapsedTimerRef.current !== null) window.clearInterval(elapsedTimerRef.current);
     elapsedTimerRef.current = window.setInterval(() => {
@@ -405,30 +594,43 @@ export function App() {
     }
   }, []);
 
-  // Actual MediaRecorder start
+  // Begin MediaRecorder with HIGH bitrate & raw native bypass when possible
   const beginMediaRecording = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     const currentProfile = RECORDING_PROFILES[aspectRatio];
-    const canvasStream = canvas.captureStream(30);
+    const useDirect = canUseDirectNative && streamRef.current !== null;
 
-    // Attach mic audio track if live camera stream exists
-    const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
-    if (streamRef.current) {
-      streamRef.current.getAudioTracks().forEach((track) => {
-        combinedTracks.push(track);
-      });
+    let combinedStream: MediaStream;
+    let recWidth = currentProfile.width;
+    let recHeight = currentProfile.height;
+    let recFps = currentProfile.fps;
+
+    if (useDirect && streamRef.current) {
+      // Raw native camera stream bypass = zero Canvas re-encoding grain!
+      combinedStream = streamRef.current;
+      const vt = streamRef.current.getVideoTracks()[0];
+      const s = vt?.getSettings();
+      if (s?.width && s?.height) {
+        recWidth = s.width;
+        recHeight = s.height;
+      }
+      if (s?.frameRate) recFps = Math.round(s.frameRate);
+    } else {
+      const canvasStream = canvas.captureStream(30);
+      const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+      if (streamRef.current) {
+        streamRef.current.getAudioTracks().forEach((track) => combinedTracks.push(track));
+      }
+      combinedStream = new MediaStream(combinedTracks);
     }
 
-    const combinedStream = new MediaStream(combinedTracks);
     const options: MediaRecorderOptions = {
-      videoBitsPerSecond: 8_000_000, // Crisp 8 Mbps for 1080p 30fps
-      audioBitsPerSecond: 128_000,
+      videoBitsPerSecond: 16_000_000, // Crisp 16 Mbps to eliminate grain/compression artifacts
+      audioBitsPerSecond: 192_000,
     };
-    if (codecInfo.mimeType) {
-      options.mimeType = codecInfo.mimeType;
-    }
+    if (codecInfo.mimeType) options.mimeType = codecInfo.mimeType;
 
     let recorder: MediaRecorder;
     try {
@@ -444,9 +646,7 @@ export function App() {
     setElapsedSec(0);
 
     recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) {
-        chunksRef.current.push(ev.data);
-      }
+      if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
     };
 
     recorder.onstop = () => {
@@ -468,20 +668,18 @@ export function App() {
         mimeType,
         extension,
         aspectRatio: currentProfile.mode,
-        width: currentProfile.width,
-        height: currentProfile.height,
-        fps: currentProfile.fps,
+        width: recWidth,
+        height: recHeight,
+        fps: recFps,
         durationSec: totalDuration,
         sizeBytes: blob.size,
         createdAt: Date.now(),
+        nativeDirect: useDirect,
       };
 
       setClips((prev) => [newClip, ...prev]);
       setRecordingState('idle');
       setInspectorTab('clips');
-      setInspectorOpen(true);
-
-      // Pause prompter on stop
       setPrompter((prev) => ({ ...prev, playing: false }));
     };
 
@@ -490,15 +688,13 @@ export function App() {
     setRecordingState('recording');
     startElapsedTimer();
 
-    // Sync teleprompter with recording start
-    if (prompter.autoResetOnRecord) {
-      setResetScrollToken((t) => t + 1);
-    }
+    if (prompter.autoResetOnRecord) setResetScrollToken((t) => t + 1);
     if (prompter.autoStartOnRecord && prompter.enabled) {
       setPrompter((prev) => ({ ...prev, playing: true }));
     }
   }, [
     aspectRatio,
+    canUseDirectNative,
     clips.length,
     codecInfo.mimeType,
     prompter.autoResetOnRecord,
@@ -508,7 +704,6 @@ export function App() {
     stopElapsedTimer,
   ]);
 
-  // Toggle record / stop
   const handleRecordToggle = useCallback(() => {
     if (recordingState === 'countdown') {
       if (countdownTimerRef.current !== null) {
@@ -525,14 +720,11 @@ export function App() {
       return;
     }
 
-    // Start countdown or immediate recording
     if (countdownSetting > 0) {
       setRecordingState('countdown');
       setCountdownValue(countdownSetting);
       let remaining = countdownSetting;
-      if (prompter.autoResetOnRecord) {
-        setResetScrollToken((t) => t + 1);
-      }
+      if (prompter.autoResetOnRecord) setResetScrollToken((t) => t + 1);
       countdownTimerRef.current = window.setInterval(() => {
         remaining -= 1;
         if (remaining <= 0) {
@@ -551,7 +743,6 @@ export function App() {
     }
   }, [beginMediaRecording, countdownSetting, prompter.autoResetOnRecord, recordingState]);
 
-  // Pause / resume active recording
   const handlePauseResumeRecording = useCallback(() => {
     const rec = mediaRecorderRef.current;
     if (!rec) return;
@@ -573,7 +764,6 @@ export function App() {
     }
   }, [prompter.autoStartOnRecord, prompter.enabled, recordingState]);
 
-  // Download clip
   const handleDownloadClip = useCallback((clip: RecordedClip) => {
     const a = document.createElement('a');
     a.href = clip.url;
@@ -584,7 +774,6 @@ export function App() {
     document.body.removeChild(a);
   }, []);
 
-  // Delete clip
   const handleDeleteClip = useCallback((id: string) => {
     setClips((prev) => {
       const target = prev.find((c) => c.id === id);
@@ -593,13 +782,20 @@ export function App() {
     });
   }, []);
 
-  // Rename clip
   const handleRenameClip = useCallback((id: string, title: string) => {
     setClips((prev) => prev.map((c) => (c.id === id ? { ...c, title } : c)));
     setPreviewClip((prev) => (prev && prev.id === id ? { ...prev, title } : prev));
   }, []);
 
-  // Keyboard shortcuts
+  const openMobileTab = (tab: InspectorTab) => {
+    if (mobileSheetOpen && inspectorTab === tab) {
+      setMobileSheetOpen(false);
+    } else {
+      setInspectorTab(tab);
+      setMobileSheetOpen(true);
+    }
+  };
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -632,7 +828,6 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleRecordToggle, previewClip]);
 
-  // Cleanup timers and URLs on unmount
   useEffect(() => {
     return () => {
       stopElapsedTimer();
@@ -643,175 +838,213 @@ export function App() {
 
   const cycleGrid = () => {
     const order: GridOverlayMode[] = ['off', 'thirds', 'cross', 'safe'];
-    const idx = order.indexOf(gridMode);
-    setGridMode(order[(idx + 1) % order.length]);
+    setGridMode(order[(order.indexOf(gridMode) + 1) % order.length]);
   };
 
   const cycleCountdown = () => {
     const order: (0 | 3 | 5)[] = [0, 3, 5];
-    const idx = order.indexOf(countdownSetting);
-    setCountdownSetting(order[(idx + 1) % order.length]);
+    setCountdownSetting(order[(order.indexOf(countdownSetting) + 1) % order.length]);
   };
 
   const isLocked = recordingState === 'recording' || recordingState === 'paused';
+  const zoomMax = hwZoom.supported ? hwZoom.max : 4;
+  const zoomMin = hwZoom.supported ? hwZoom.min : 1;
+
+  const renderInspectorBody = () => (
+    <>
+      {inspectorTab === 'script' && (
+        <ScriptPanel
+          scripts={scripts}
+          activeScriptId={activeScriptId}
+          settings={prompter}
+          onSelectScript={setActiveScriptId}
+          onCreateScript={handleCreateScript}
+          onDeleteScript={handleDeleteScript}
+          onUpdateScript={handleUpdateScript}
+          onUpdateSettings={updatePrompter}
+          onResetScroll={() => setResetScrollToken((t) => t + 1)}
+        />
+      )}
+      {inspectorTab === 'filters' && (
+        <FiltersPanel
+          activePreset={activePreset}
+          adjustments={adjustments}
+          onSelectPreset={handleSelectPreset}
+          onChangeAdjustments={(patch) => setAdjustments((prev) => ({ ...prev, ...patch }))}
+          onResetAll={handleResetFilters}
+        />
+      )}
+      {inspectorTab === 'clips' && (
+        <ClipsPanel
+          clips={clips}
+          onPreviewClip={setPreviewClip}
+          onDownloadClip={handleDownloadClip}
+          onDeleteClip={handleDeleteClip}
+        />
+      )}
+    </>
+  );
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
-      {/* Hidden source video element fed into 1080p 30fps compositor canvas */}
+    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#0D0E10] text-zinc-100">
+      {/* Hidden source video element fed into native/compositor pipeline */}
       <video ref={videoRef} playsInline muted className="hidden" />
 
-      {/* Top Studio Header */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-zinc-800/80 bg-zinc-950/95 px-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-fuchsia-600 shadow-lg shadow-rose-500/20">
-            <Camera className="h-4 w-4 text-white" />
-          </div>
-          <div className="hidden sm:block">
-            <h1 className="text-sm font-semibold tracking-tight text-white">Addy Studio</h1>
-            <p className="text-[10px] text-zinc-400">Dual-Aspect Camera & Teleprompter</p>
-          </div>
-        </div>
+      {/* Main Layout: Full-bleed camera on mobile + side inspector on desktop */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* Center Viewfinder Stage */}
+        <main className="relative flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden bg-black">
+          {/* Floating Slim Top HUD Bar (Stitch OLED Glassmorphism) */}
+          <header className="pointer-events-auto absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-2 bg-gradient-to-b from-black/75 via-black/35 to-transparent px-3 pb-3 pt-[max(0.65rem,env(safe-area-inset-top))] sm:px-4">
+            {/* Brand + Aspect Ratio Pill */}
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[#0D0E10]/70 backdrop-blur-md">
+                <Camera className="h-3.5 w-3.5 text-rose-400" />
+              </div>
 
-        {/* Aspect Ratio Switcher: 16:9 Landscape / 9:16 Vertical */}
-        <div className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900/90 p-1">
-          {(['16:9', '9:16'] as AspectRatioMode[]).map((mode) => {
-            const active = aspectRatio === mode;
-            const Icon = mode === '16:9' ? RectangleHorizontal : RectangleVertical;
-            return (
+              <div className="flex items-center gap-0.5 rounded-full border border-white/15 bg-[#0D0E10]/70 p-0.5 backdrop-blur-md">
+                {(['9:16', '16:9'] as AspectRatioMode[]).map((mode) => {
+                  const active = aspectRatio === mode;
+                  const Icon = mode === '16:9' ? RectangleHorizontal : RectangleVertical;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() => {
+                        setAspectRatio(mode);
+                        updatePrompter({ autoRotate: false });
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
+                        active ? 'bg-white text-zinc-950' : 'text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="h-3 w-3" />
+                      <span>{mode}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Quality badge */}
+              <div className="hidden items-center gap-1.5 rounded-full border border-white/12 bg-[#0D0E10]/65 px-2.5 py-1 font-mono-nums text-[10px] font-medium text-zinc-200 backdrop-blur-md md:flex">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    canUseDirectNative ? 'bg-emerald-400' : 'bg-[#69D8D4]'
+                  }`}
+                />
+                <span>
+                  {canUseDirectNative
+                    ? `NATIVE ${nativeInfo || 'HD'}`
+                    : `${profile.width}×${profile.height} • 30fps`}
+                </span>
+              </div>
+            </div>
+
+            {/* Right Quick Controls: Auto-Rotate Lock, Flip Camera, Demo Feed, Desktop Inspector */}
+            <div className="flex items-center gap-1.5">
+              {/* Auto-Rotate with phone position */}
               <button
-                key={mode}
                 type="button"
-                disabled={isLocked}
-                onClick={() => setAspectRatio(mode)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-50 ${
-                  active
-                    ? 'bg-zinc-100 text-zinc-950 shadow-sm'
-                    : 'text-zinc-400 hover:text-zinc-100'
+                onClick={() => updatePrompter({ autoRotate: !prompter.autoRotate })}
+                className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium backdrop-blur-md transition ${
+                  prompter.autoRotate
+                    ? 'border-[#69D8D4]/40 bg-[#69D8D4]/15 text-[#69D8D4]'
+                    : 'border-white/15 bg-[#0D0E10]/70 text-zinc-300'
                 }`}
-                title={RECORDING_PROFILES[mode].description}
+                title="Auto-rotate teleprompter with mobile phone orientation"
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{mode}</span>
-                <span className="hidden text-[10px] opacity-70 md:inline">
-                  {mode === '16:9' ? 'Landscape' : 'Vertical'}
+                {prompter.autoRotate ? (
+                  <RotateCw className="h-3.5 w-3.5" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {prompter.autoRotate ? 'Auto' : 'Locked'}
                 </span>
               </button>
-            );
-          })}
-        </div>
 
-        {/* Right Status & Inspector Toggle */}
-        <div className="flex items-center gap-2">
-          <div className="hidden items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 font-mono-nums text-[11px] text-zinc-300 lg:flex">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            <span>
-              {profile.width}×{profile.height} • {profile.fps}fps
-            </span>
-          </div>
+              {/* Front / Back Camera Switch */}
+              <button
+                type="button"
+                disabled={isLocked || useDemoFeed}
+                onClick={handleFlipCamera}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-[#0D0E10]/70 text-zinc-100 backdrop-blur-md transition hover:bg-white/15 disabled:opacity-40"
+                title={cameraFacing === 'user' ? 'Switch to Back Camera' : 'Switch to Front Camera'}
+              >
+                <SwitchCamera className="h-4 w-4" />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setUseDemoFeed((d) => !d)}
-            disabled={isLocked}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition disabled:opacity-50 ${
-              useDemoFeed
-                ? 'border-indigo-500/50 bg-indigo-500/20 text-indigo-200'
-                : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-100'
-            }`}
-            title="Switch between live camera and Demo Studio Feed"
-          >
-            {useDemoFeed ? <Monitor className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">{useDemoFeed ? 'Demo Feed' : 'Camera'}</span>
-          </button>
+              {/* Demo Feed toggle */}
+              <button
+                type="button"
+                disabled={isLocked}
+                onClick={() => setUseDemoFeed((d) => !d)}
+                className={`hidden h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium backdrop-blur-md transition sm:inline-flex disabled:opacity-40 ${
+                  useDemoFeed
+                    ? 'border-indigo-400/50 bg-indigo-500/25 text-indigo-200'
+                    : 'border-white/15 bg-[#0D0E10]/70 text-zinc-300 hover:text-white'
+                }`}
+                title="Toggle Demo Studio Feed"
+              >
+                <Monitor className="h-3.5 w-3.5" />
+                <span>{useDemoFeed ? 'Demo' : 'Cam'}</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setInspectorOpen((o) => !o)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
-            title={inspectorOpen ? 'Hide side panel' : 'Show side panel'}
-          >
-            {inspectorOpen ? (
-              <PanelRightClose className="h-4 w-4" />
-            ) : (
-              <PanelRightOpen className="h-4 w-4" />
-            )}
-          </button>
-        </div>
-      </header>
-
-      {/* Main Studio Body */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Center Viewfinder Stage */}
-        <main className="relative flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_center,_#18181b_0%,_#09090b_70%)] p-3 sm:p-5">
-          {/* Camera / Device bar */}
-          {!useDemoFeed && (videoDevices.length > 1 || audioDevices.length > 1) && (
-            <div className="mb-2 flex max-w-full flex-wrap items-center justify-center gap-2 text-[11px]">
-              {videoDevices.length > 1 && (
-                <select
-                  disabled={isLocked}
-                  value={selectedVideoId}
-                  onChange={(e) => setSelectedVideoId(e.target.value)}
-                  className="max-w-[200px] truncate rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-zinc-300 outline-none focus:border-zinc-600"
-                >
-                  {videoDevices.map((d, i) => (
-                    <option key={d.deviceId || i} value={d.deviceId}>
-                      {d.label || `Camera ${i + 1}`}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {audioDevices.length > 1 && (
-                <select
-                  disabled={isLocked}
-                  value={selectedAudioId}
-                  onChange={(e) => setSelectedAudioId(e.target.value)}
-                  className="max-w-[200px] truncate rounded-lg border border-zinc-800 bg-zinc-900/90 px-2.5 py-1 text-zinc-300 outline-none focus:border-zinc-600"
-                >
-                  {audioDevices.map((d, i) => (
-                    <option key={d.deviceId || i} value={d.deviceId}>
-                      {d.label || `Microphone ${i + 1}`}
-                    </option>
-                  ))}
-                </select>
-              )}
+              {/* Desktop Inspector toggle */}
+              <button
+                type="button"
+                onClick={() => setDesktopInspectorOpen((o) => !o)}
+                className="hidden h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-[#0D0E10]/70 text-zinc-200 backdrop-blur-md transition hover:bg-white/15 lg:flex"
+                title={desktopInspectorOpen ? 'Hide side panel' : 'Show side panel'}
+              >
+                {desktopInspectorOpen ? (
+                  <PanelRightClose className="h-4 w-4" />
+                ) : (
+                  <PanelRightOpen className="h-4 w-4" />
+                )}
+              </button>
             </div>
-          )}
+          </header>
 
-          {/* Viewfinder Frame */}
+          {/* Viewfinder Canvas Container */}
           <div
-            className={`relative flex items-center justify-center overflow-hidden rounded-2xl border border-zinc-800 bg-black shadow-2xl transition-all duration-300 ${
+            className={`relative flex items-center justify-center overflow-hidden bg-black transition-all duration-300 ${
               aspectRatio === '16:9'
-                ? 'aspect-video w-full max-h-[calc(100vh-12rem)] max-w-[1160px]'
-                : 'aspect-[9/16] h-[calc(100vh-11.5rem)] max-w-full'
+                ? 'h-full w-full lg:aspect-video lg:h-auto lg:max-h-[calc(100dvh-9rem)] lg:w-[94%] lg:rounded-2xl lg:border lg:border-white/10'
+                : 'h-full w-full lg:aspect-[9/16] lg:h-[calc(100dvh-8.5rem)] lg:w-auto lg:rounded-2xl lg:border lg:border-white/10'
             }`}
           >
-            {/* Compositor Canvas (exact 1920x1080 or 1080x1920) */}
             <canvas
               ref={canvasRef}
               width={profile.width}
               height={profile.height}
-              className="h-full w-full object-contain"
+              className="h-full w-full object-cover lg:object-contain"
             />
 
-            {/* Composition Grid Overlay */}
             <GridOverlay mode={gridMode} />
 
-            {/* Floating Teleprompter Overlay (NOT burned into recorded canvas) */}
-            <TeleprompterOverlay
-              scriptText={activeScript?.content ?? ''}
-              settings={prompter}
-              aspectRatio={aspectRatio}
-              resetToken={resetScrollToken}
-              onUpdateSettings={updatePrompter}
-            />
+            {/* Auto-rotating Teleprompter Overlay (never burned into recorded video) */}
+            <div className="pointer-events-none absolute inset-x-0 top-12 bottom-36 z-20 lg:top-2 lg:bottom-4">
+              <div className="relative h-full w-full">
+                <TeleprompterOverlay
+                  scriptText={activeScript?.content ?? ''}
+                  settings={prompter}
+                  aspectRatio={aspectRatio}
+                  phoneOrientation={phoneOrientation}
+                  resetToken={resetScrollToken}
+                  onUpdateSettings={updatePrompter}
+                />
+              </div>
+            </div>
 
-            {/* Top-left REC status pill */}
+            {/* Active REC / PAUSED badge */}
             {(recordingState === 'recording' || recordingState === 'paused') && (
-              <div className="pointer-events-none absolute left-3 top-3 z-30 flex items-center gap-2 rounded-full border border-white/15 bg-black/70 px-3 py-1 backdrop-blur-md">
+              <div className="pointer-events-none absolute left-3 top-14 z-30 flex items-center gap-2 rounded-full border border-white/15 bg-black/75 px-3 py-1 backdrop-blur-md lg:top-3">
                 <span
                   className={`h-2.5 w-2.5 rounded-full ${
                     recordingState === 'recording'
-                      ? 'animate-rec-pulse bg-rose-500'
+                      ? 'animate-rec-pulse bg-red-500'
                       : 'bg-amber-400'
                   }`}
                 />
@@ -821,15 +1054,10 @@ export function App() {
               </div>
             )}
 
-            {/* Top-right resolution tag inside viewfinder */}
-            <div className="pointer-events-none absolute right-3 top-3 z-30 rounded-full border border-white/10 bg-black/55 px-2.5 py-1 font-mono-nums text-[10px] font-medium text-zinc-200 backdrop-blur-sm">
-              1080p • 30fps
-            </div>
-
             {/* Countdown overlay */}
             {recordingState === 'countdown' && countdownValue > 0 && (
               <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/45 backdrop-blur-[2px]">
-                <div className="flex h-28 w-28 items-center justify-center rounded-full border-2 border-rose-400/70 bg-black/70 shadow-2xl">
+                <div className="flex h-28 w-28 items-center justify-center rounded-full border-2 border-red-400/70 bg-black/75 shadow-2xl">
                   <span className="font-mono-nums text-6xl font-bold text-white">
                     {countdownValue}
                   </span>
@@ -839,7 +1067,7 @@ export function App() {
 
             {/* Camera error prompt */}
             {cameraError && !useDemoFeed && (
-              <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-zinc-950/90 p-6 text-center backdrop-blur-sm">
+              <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#0D0E10]/95 p-6 text-center backdrop-blur-sm">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-900 text-rose-400">
                   <CameraOff className="h-5 w-5" />
                 </div>
@@ -851,164 +1079,269 @@ export function App() {
                   <button
                     type="button"
                     onClick={startCamera}
-                    className="rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200"
+                    className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200"
                   >
                     Retry Camera
                   </button>
                   <button
                     type="button"
                     onClick={() => setUseDemoFeed(true)}
-                    className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800"
+                    className="rounded-full border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800"
                   >
-                    Use Demo Studio Feed
+                    Use Demo Feed
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Waiting for camera indicator */}
             {!cameraReady && !cameraError && !useDemoFeed && (
               <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-black/60">
-                <span className="rounded-full bg-zinc-900/90 px-3 py-1.5 text-xs text-zinc-300">
+                <span className="rounded-full border border-white/10 bg-zinc-900/90 px-3.5 py-1.5 text-xs text-zinc-300">
                   Starting camera...
                 </span>
               </div>
             )}
           </div>
 
-          {/* Floating Bottom Control Dock */}
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-zinc-800/90 bg-zinc-900/85 px-3 py-2 shadow-xl backdrop-blur-md">
-            {/* Mic Mute + live meter */}
-            <button
-              type="button"
-              onClick={() => setMicMuted((m) => !m)}
-              className={`flex h-9 items-center gap-2 rounded-xl px-2.5 text-xs font-medium transition ${
-                micMuted
-                  ? 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'
-                  : 'bg-zinc-800/80 text-zinc-200 hover:bg-zinc-800'
-              }`}
-              title={micMuted ? 'Unmute microphone' : 'Mute microphone'}
-            >
-              {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-              <div className="flex h-3 w-12 items-center gap-0.5 overflow-hidden rounded-full bg-zinc-950 p-0.5">
-                <div
-                  className={`h-full rounded-full transition-all duration-75 ${
-                    micMuted ? 'bg-rose-500/30' : 'bg-emerald-400'
-                  }`}
-                  style={{ width: `${micMuted ? 0 : Math.max(8, Math.round(audioLevel * 100))}%` }}
-                />
-              </div>
-            </button>
-
-            {/* Countdown */}
-            <button
-              type="button"
-              disabled={isLocked}
-              onClick={cycleCountdown}
-              className="flex h-9 items-center gap-1.5 rounded-xl bg-zinc-800/80 px-2.5 font-mono-nums text-xs text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-40"
-              title="Countdown timer before recording"
-            >
-              <Timer className="h-4 w-4 text-zinc-400" />
-              <span>{countdownSetting === 0 ? 'Off' : `${countdownSetting}s`}</span>
-            </button>
-
-            {/* Pause / Resume while recording */}
-            {isLocked && (
-              <button
-                type="button"
-                onClick={handlePauseResumeRecording}
-                className="flex h-9 w-9 items-center justify-center rounded-xl bg-zinc-800 text-white transition hover:bg-zinc-700"
-                title={recordingState === 'paused' ? 'Resume recording' : 'Pause recording'}
-              >
-                {recordingState === 'paused' ? (
-                  <Play className="h-4 w-4 fill-current" />
-                ) : (
-                  <Pause className="h-4 w-4 fill-current" />
-                )}
-              </button>
-            )}
-
-            {/* Main Record / Stop Shutter Button */}
-            <button
-              type="button"
-              onClick={handleRecordToggle}
-              className={`mx-1 flex h-12 w-12 items-center justify-center rounded-full border-2 transition ${
-                recordingState === 'recording' || recordingState === 'paused'
-                  ? 'border-rose-400 bg-rose-500/20 hover:bg-rose-500/30'
-                  : recordingState === 'countdown'
-                  ? 'border-amber-400 bg-amber-500/20'
-                  : 'border-white/80 bg-transparent hover:scale-105'
-              }`}
-              title={
-                recordingState === 'idle'
-                  ? 'Start Recording (R)'
-                  : recordingState === 'countdown'
-                  ? 'Cancel Countdown (R)'
-                  : 'Stop Recording (R)'
-              }
-            >
-              {recordingState === 'recording' || recordingState === 'paused' ? (
-                <Square className="h-4 w-4 fill-rose-500 text-rose-500" />
-              ) : (
-                <span className="h-8 w-8 rounded-full bg-rose-500 shadow-lg shadow-rose-500/40" />
+          {/* Floating Bottom Zoom + Thumb-Friendly Shutter Dock */}
+          <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-4">
+            {/* Floating Zoom Pills + Expandable Smooth Slider */}
+            <div className="flex flex-col items-center gap-1.5">
+              {showZoomSlider && (
+                <div className="flex w-60 items-center gap-2 rounded-full border border-white/15 bg-[#0D0E10]/80 px-3 py-1.5 backdrop-blur-xl">
+                  <button
+                    type="button"
+                    onClick={() => updateZoom(zoom - 0.2)}
+                    className="text-zinc-300 hover:text-white"
+                    title="Zoom Out"
+                  >
+                    <Minus className="h-3.5 w-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    min={zoomMin}
+                    max={zoomMax}
+                    step={hwZoom.step || 0.1}
+                    value={zoom}
+                    onChange={(e) => updateZoom(Number(e.target.value))}
+                    className="studio-slider flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => updateZoom(zoom + 0.2)}
+                    className="text-zinc-300 hover:text-white"
+                    title="Zoom In"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               )}
-            </button>
 
-            {/* Mirror Camera */}
-            <button
-              type="button"
-              onClick={() => setMirrorCamera((m) => !m)}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl transition ${
-                mirrorCamera
-                  ? 'bg-sky-500/25 text-sky-200'
-                  : 'bg-zinc-800/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-              }`}
-              title="Mirror camera horizontally"
-            >
-              <FlipHorizontal2 className="h-4 w-4" />
-            </button>
+              <div className="flex items-center gap-1 rounded-full border border-white/15 bg-[#0D0E10]/75 p-1 backdrop-blur-xl">
+                {zoomPresets.map((preset) => {
+                  const active = Math.abs(zoom - preset) < 0.08;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => {
+                        if (active) {
+                          setShowZoomSlider((s) => !s);
+                        } else {
+                          updateZoom(preset);
+                        }
+                      }}
+                      className={`min-w-[36px] rounded-full px-2 py-0.5 font-mono-nums text-[11px] font-semibold transition ${
+                        active
+                          ? 'bg-amber-400 text-zinc-950'
+                          : 'text-zinc-300 hover:bg-white/10 hover:text-white'
+                      }`}
+                      title={`Zoom ${preset}× (tap again for fine slider)`}
+                    >
+                      {preset % 1 === 0 ? `${preset}×` : `${preset.toFixed(1)}×`}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setShowZoomSlider((s) => !s)}
+                  className={`rounded-full px-2 py-0.5 font-mono-nums text-[10px] transition ${
+                    showZoomSlider ? 'bg-white/20 text-white' : 'text-zinc-400 hover:text-white'
+                  }`}
+                  title="Toggle Zoom Slider"
+                >
+                  {zoom.toFixed(1)}×
+                </button>
+              </div>
+            </div>
 
-            {/* Composition Grid */}
-            <button
-              type="button"
-              onClick={cycleGrid}
-              className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs transition ${
-                gridMode !== 'off'
-                  ? 'bg-zinc-700 text-white'
-                  : 'bg-zinc-800/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-              }`}
-              title="Cycle framing grid"
-            >
-              <Grid3X3 className="h-4 w-4" />
-              <span className="hidden capitalize sm:inline">{gridMode}</span>
-            </button>
+            {/* Main Shutter Dock */}
+            <div className="flex w-full max-w-md items-center justify-between gap-1 rounded-full border border-white/15 bg-[#0D0E10]/80 px-2.5 py-2 shadow-2xl backdrop-blur-xl">
+              {/* Left cluster: Mic + Countdown */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setMicMuted((m) => !m)}
+                  className={`flex h-10 items-center gap-1.5 rounded-full px-2.5 text-xs transition ${
+                    micMuted
+                      ? 'bg-red-500/20 text-red-300'
+                      : 'bg-white/8 text-zinc-200 hover:bg-white/15'
+                  }`}
+                  title={micMuted ? 'Unmute mic' : 'Mute mic'}
+                >
+                  {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  <div className="hidden h-2 w-8 overflow-hidden rounded-full bg-black/60 sm:flex">
+                    <div
+                      className={`h-full rounded-full transition-all duration-75 ${
+                        micMuted ? 'bg-red-500/30' : 'bg-emerald-400'
+                      }`}
+                      style={{
+                        width: `${micMuted ? 0 : Math.max(10, Math.round(audioLevel * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </button>
 
-            {/* Teleprompter quick toggle */}
-            <button
-              type="button"
-              onClick={() =>
-                updatePrompter({
-                  enabled: !prompter.enabled,
-                  playing: !prompter.enabled ? prompter.playing : false,
-                })
-              }
-              className={`flex h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium transition ${
-                prompter.enabled
-                  ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30'
-                  : 'bg-zinc-800/80 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
-              }`}
-              title="Toggle teleprompter overlay (T)"
-            >
-              <ScrollText className="h-4 w-4" />
-              <span className="hidden sm:inline">Prompter</span>
-            </button>
+                <button
+                  type="button"
+                  disabled={isLocked}
+                  onClick={cycleCountdown}
+                  className="flex h-10 items-center gap-1 rounded-full bg-white/8 px-2.5 font-mono-nums text-[11px] text-zinc-200 transition hover:bg-white/15 disabled:opacity-40"
+                  title="Countdown timer"
+                >
+                  <Timer className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>{countdownSetting === 0 ? 'Off' : `${countdownSetting}s`}</span>
+                </button>
+              </div>
+
+              {/* Center: Record Shutter (+ Pause/Resume when active) */}
+              <div className="flex items-center gap-2">
+                {isLocked && (
+                  <button
+                    type="button"
+                    onClick={handlePauseResumeRecording}
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white transition hover:bg-white/25"
+                    title={recordingState === 'paused' ? 'Resume' : 'Pause'}
+                  >
+                    {recordingState === 'paused' ? (
+                      <Play className="h-4 w-4 fill-current" />
+                    ) : (
+                      <Pause className="h-4 w-4 fill-current" />
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleRecordToggle}
+                  className={`flex h-14 w-14 items-center justify-center rounded-full border-[3px] transition active:scale-95 ${
+                    recordingState === 'recording' || recordingState === 'paused'
+                      ? 'border-red-400 bg-red-500/20'
+                      : recordingState === 'countdown'
+                      ? 'border-amber-400 bg-amber-500/20'
+                      : 'border-white/90 bg-transparent'
+                  }`}
+                  title={
+                    recordingState === 'idle'
+                      ? 'Record (R)'
+                      : recordingState === 'countdown'
+                      ? 'Cancel (R)'
+                      : 'Stop (R)'
+                  }
+                >
+                  {recordingState === 'recording' || recordingState === 'paused' ? (
+                    <Square className="h-5 w-5 fill-[#EF4444] text-[#EF4444]" />
+                  ) : (
+                    <span className="h-10 w-10 rounded-full bg-[#EF4444] shadow-lg shadow-red-500/40" />
+                  )}
+                </button>
+              </div>
+
+              {/* Right cluster: Mirror (manual), Grid, Mobile Drawer triggers */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setMirrorCamera((m) => !m)}
+                  className={`hidden h-10 w-10 items-center justify-center rounded-full transition sm:flex ${
+                    mirrorCamera
+                      ? 'bg-[#69D8D4]/25 text-[#69D8D4]'
+                      : 'bg-white/8 text-zinc-300 hover:bg-white/15'
+                  }`}
+                  title="Flip / Mirror video manually"
+                >
+                  <FlipHorizontal2 className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={cycleGrid}
+                  className={`hidden h-10 w-10 items-center justify-center rounded-full transition md:flex ${
+                    gridMode !== 'off'
+                      ? 'bg-white/25 text-white'
+                      : 'bg-white/8 text-zinc-300 hover:bg-white/15'
+                  }`}
+                  title="Composition grid"
+                >
+                  <Grid3X3 className="h-4 w-4" />
+                </button>
+
+                {/* Mobile quick sheet buttons */}
+                <button
+                  type="button"
+                  onClick={() => openMobileTab('script')}
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/8 text-zinc-200 transition hover:bg-white/15 lg:hidden"
+                  title="Scripts & Teleprompter"
+                >
+                  <ScrollText className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openMobileTab('filters')}
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/8 text-zinc-200 transition hover:bg-white/15 lg:hidden"
+                  title="Color Filters"
+                >
+                  <Sparkles className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openMobileTab('clips')}
+                  className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white/8 text-zinc-200 transition hover:bg-white/15 lg:hidden"
+                  title="Recorded Clips"
+                >
+                  <Film className="h-4 w-4" />
+                  {clips.length > 0 && (
+                    <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#EF4444] px-1 font-mono-nums text-[9px] font-bold text-white">
+                      {clips.length}
+                    </span>
+                  )}
+                </button>
+
+                {/* Desktop prompter quick toggle */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePrompter({
+                      enabled: !prompter.enabled,
+                      playing: !prompter.enabled ? prompter.playing : false,
+                    })
+                  }
+                  className={`hidden h-10 items-center gap-1 rounded-full px-3 text-xs font-medium transition lg:flex ${
+                    prompter.enabled
+                      ? 'bg-[#69D8D4]/20 text-[#69D8D4]'
+                      : 'bg-white/8 text-zinc-300 hover:bg-white/15'
+                  }`}
+                  title="Toggle Teleprompter (T)"
+                >
+                  <ScrollText className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
           </div>
         </main>
 
-        {/* Right Studio Inspector Drawer */}
-        {inspectorOpen && (
-          <aside className="flex w-[320px] shrink-0 flex-col border-l border-zinc-800/80 bg-zinc-950 xl:w-[360px]">
-            {/* Tab Bar */}
+        {/* Desktop Right Studio Inspector Drawer */}
+        {desktopInspectorOpen && (
+          <aside className="hidden w-[340px] shrink-0 flex-col border-l border-zinc-800/80 bg-[#121315] lg:flex xl:w-[360px]">
             <div className="flex shrink-0 border-b border-zinc-800/80 p-2">
               {[
                 { id: 'script' as const, label: 'Script', icon: ScrollText },
@@ -1026,7 +1359,7 @@ export function App() {
                     key={tab.id}
                     type="button"
                     onClick={() => setInspectorTab(tab.id)}
-                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium transition ${
                       active
                         ? 'bg-zinc-800 text-white shadow-sm'
                         : 'text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
@@ -1039,57 +1372,115 @@ export function App() {
               })}
             </div>
 
-            {/* Tab Content */}
-            <div className="min-h-0 flex-1 overflow-hidden">
-              {inspectorTab === 'script' && (
-                <ScriptPanel
-                  scripts={scripts}
-                  activeScriptId={activeScriptId}
-                  settings={prompter}
-                  onSelectScript={setActiveScriptId}
-                  onCreateScript={handleCreateScript}
-                  onDeleteScript={handleDeleteScript}
-                  onUpdateScript={handleUpdateScript}
-                  onUpdateSettings={updatePrompter}
-                  onResetScroll={() => setResetScrollToken((t) => t + 1)}
-                />
+            <div className="min-h-0 flex-1 overflow-hidden">{renderInspectorBody()}</div>
+
+            {/* Device selectors & shortcut footer */}
+            <div className="flex shrink-0 flex-col gap-2 border-t border-zinc-800/80 px-3 py-2 text-[10px] text-zinc-500">
+              {!useDemoFeed && (videoDevices.length > 1 || audioDevices.length > 1) && (
+                <div className="flex gap-1.5">
+                  {videoDevices.length > 1 && (
+                    <select
+                      disabled={isLocked}
+                      value={selectedVideoId}
+                      onChange={(e) => setSelectedVideoId(e.target.value)}
+                      className="min-w-0 flex-1 truncate rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[10px] text-zinc-300 outline-none"
+                    >
+                      <option value="">Default ({cameraFacing === 'user' ? 'Front' : 'Back'})</option>
+                      {videoDevices.map((d, i) => (
+                        <option key={d.deviceId || i} value={d.deviceId}>
+                          {d.label || `Camera ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {audioDevices.length > 1 && (
+                    <select
+                      disabled={isLocked}
+                      value={selectedAudioId}
+                      onChange={(e) => setSelectedAudioId(e.target.value)}
+                      className="min-w-0 flex-1 truncate rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1 text-[10px] text-zinc-300 outline-none"
+                    >
+                      {audioDevices.map((d, i) => (
+                        <option key={d.deviceId || i} value={d.deviceId}>
+                          {d.label || `Mic ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
               )}
 
-              {inspectorTab === 'filters' && (
-                <FiltersPanel
-                  activePreset={activePreset}
-                  adjustments={adjustments}
-                  onSelectPreset={handleSelectPreset}
-                  onChangeAdjustments={(patch) =>
-                    setAdjustments((prev) => ({ ...prev, ...patch }))
-                  }
-                  onResetAll={handleResetFilters}
-                />
-              )}
-
-              {inspectorTab === 'clips' && (
-                <ClipsPanel
-                  clips={clips}
-                  onPreviewClip={setPreviewClip}
-                  onDownloadClip={handleDownloadClip}
-                  onDeleteClip={handleDeleteClip}
-                />
-              )}
-            </div>
-
-            {/* Footer Shortcuts Hint */}
-            <div className="flex shrink-0 items-center justify-between border-t border-zinc-800/80 px-3 py-2 text-[10px] text-zinc-500">
-              <div className="flex items-center gap-1.5">
-                <SlidersHorizontal className="h-3 w-3" />
-                <span>{codecInfo.label}</span>
-              </div>
-              <div className="flex items-center gap-1.5 font-mono-nums">
-                <kbd className="rounded bg-zinc-900 px-1 py-0.5 text-zinc-400">R</kbd>Rec
-                <kbd className="rounded bg-zinc-900 px-1 py-0.5 text-zinc-400">Space</kbd>Scroll
-                <kbd className="rounded bg-zinc-900 px-1 py-0.5 text-zinc-400">T</kbd>Text
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <SlidersHorizontal className="h-3 w-3" />
+                  <span>{codecInfo.label}</span>
+                </div>
+                <div className="flex items-center gap-1 font-mono-nums">
+                  <kbd className="rounded bg-zinc-900 px-1 py-0.5 text-zinc-400">R</kbd>Rec
+                  <kbd className="rounded bg-zinc-900 px-1 py-0.5 text-zinc-400">Space</kbd>Scroll
+                </div>
               </div>
             </div>
           </aside>
+        )}
+
+        {/* Mobile Slide-Up Bottom Sheet Drawer */}
+        {mobileSheetOpen && (
+          <div
+            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-[2px] lg:hidden"
+            onClick={() => setMobileSheetOpen(false)}
+          >
+            <div
+              className="flex max-h-[72dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-white/15 bg-[#121315] shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Drag handle + Tab header */}
+              <div className="flex flex-col items-center border-b border-zinc-800/80 px-3 pt-2 pb-2">
+                <div className="mb-2 h-1 w-10 rounded-full bg-zinc-700" />
+                <div className="flex w-full items-center gap-1.5">
+                  <div className="flex flex-1 gap-1 rounded-xl bg-zinc-900/90 p-1">
+                    {[
+                      { id: 'script' as const, label: 'Script', icon: ScrollText },
+                      { id: 'filters' as const, label: 'Filters', icon: Sparkles },
+                      {
+                        id: 'clips' as const,
+                        label: `Clips${clips.length ? ` (${clips.length})` : ''}`,
+                        icon: Film,
+                      },
+                    ].map((tab) => {
+                      const Icon = tab.icon;
+                      const active = inspectorTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setInspectorTab(tab.id)}
+                          className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition ${
+                            active ? 'bg-zinc-800 text-white' : 'text-zinc-400'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheetOpen(false)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-800 text-zinc-300"
+                    title="Close drawer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+                {renderInspectorBody()}
+              </div>
+            </div>
+          </div>
         )}
       </div>
 

@@ -1,5 +1,9 @@
 export type AspectRatioMode = '16:9' | '9:16';
 
+export type CameraFacing = 'user' | 'environment';
+
+export type PhoneOrientation = 'portrait' | 'landscape';
+
 export interface RecordingProfile {
   mode: AspectRatioMode;
   label: string;
@@ -69,15 +73,16 @@ export interface TeleprompterSettings {
   enabled: boolean;
   playing: boolean;
   speedPxPerSec: number; // 15 - 160 px/sec
-  fontSizePx: number;    // 20 - 56 px
+  fontSizePx: number;    // 18 - 56 px
   opacity: number;       // 0.15 - 0.95
-  widthPercent: number;  // 45 - 95 %
+  widthPercent: number;  // 45 - 96 %
   verticalAlign: 'top' | 'center' | 'bottom';
   mirrorX: boolean;
   mirrorY: boolean;
   showGuideBar: boolean;
   autoStartOnRecord: boolean;
   autoResetOnRecord: boolean;
+  autoRotate: boolean;   // adapt orientation to mobile phone position
 }
 
 export type RecordingState = 'idle' | 'countdown' | 'recording' | 'paused';
@@ -96,6 +101,7 @@ export interface RecordedClip {
   durationSec: number;
   sizeBytes: number;
   createdAt: number;
+  nativeDirect: boolean;
 }
 
 export type InspectorTab = 'script' | 'filters' | 'clips';
