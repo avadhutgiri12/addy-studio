@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Liquid Glass v3 (iOS Bubble preset): navigation dock with directional specular rim & Fresnel hairline -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Outer glass edge / opposite fill light glint -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="999dp" />
+            <gradient
+                android:angle="135"
+                android:startColor="#26FFFFFF"
+                android:centerColor="#12FFFFFF"
+                android:endColor="#66FFFFFF" />
+        </shape>
+    </item>
+    <!-- 1dp inset optical interior (Beer-Lambert clear centre) -->
+    <item
+        android:left="1dp"
+        android:top="1dp"
+        android:right="1dp"
+        android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="999dp" />
+            <gradient
+                android:angle="270"
+                android:startColor="#42FFFFFF"
+                android:centerColor="#260D0E10"
+                android:endColor="#4D0D0E10" />
+        </shape>
+    </item>
+    <!-- 4.5% inset Fresnel hairline catchlight -->
+    <item
+        android:left="2dp"
+        android:top="2dp"
+        android:right="2dp"
+        android:bottom="2dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="999dp" />
+            <solid android:color="#400D0E10" />
+            <stroke
+                android:width="0.75dp"
+                android:color="#33FFFFFF" />
+        </shape>
+    </item>
+</layer-list>

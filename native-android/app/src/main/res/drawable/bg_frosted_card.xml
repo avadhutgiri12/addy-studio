@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Frosted Glass v3 (Frosted preset): calm readability veil for text-heavy teleprompter card -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Subtle outer hairline rim catching the single light source -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="24dp" />
+            <gradient
+                android:angle="135"
+                android:startColor="#1EFFFFFF"
+                android:centerColor="#16FFFFFF"
+                android:endColor="#48FFFFFF" />
+        </shape>
+    </item>
+    <!-- Readability veil interior (calm flat centre for crisp script legibility) -->
+    <item
+        android:left="1dp"
+        android:top="1dp"
+        android:right="1dp"
+        android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="23dp" />
+            <gradient
+                android:angle="270"
+                android:startColor="#B314161A"
+                android:centerColor="#C4101215"
+                android:endColor="#CC0D0E10" />
+        </shape>
+    </item>
+</layer-list>

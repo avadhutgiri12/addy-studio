@@ -18,11 +18,11 @@ import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -37,6 +37,11 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
+import androidx.dynamicanimation.animation.DynamicAnimation
+import androidx.dynamicanimation.animation.SpringAnimation
+import androidx.dynamicanimation.animation.SpringForce
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.addystudio.app.databinding.ActivityMainBinding
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.text.SimpleDateFormat
@@ -64,7 +69,7 @@ class MainActivity : AppCompatActivity() {
     private var prompterMirrored = false
     private var prompterSpeedPx = 42
     private var prompterFontSp = 22f
-    private var prompterAlpha = 0.65f
+    private var prompterAlpha = 0.85f
     private var rotationMode: Int = ROTATE_AUTO
     private var detectedAngle: Int = 0
 
@@ -72,12 +77,19 @@ class MainActivity : AppCompatActivity() {
     private var recStartMs = 0L
     private var orientationListener: OrientationEventListener? = null
 
+    // Smooth sub-pixel scroll accumulator
+    private var scrollAccumulator = 0f
+
     private val scrollRunnable = object : Runnable {
         override fun run() {
             if (prompterPlaying && prompterVisible) {
-                val dy = maxOf(1, (prompterSpeedPx / 25))
-                binding.prompterScroll.smoothScrollBy(0, dy)
-                handler.postDelayed(this, 32L)
+                scrollAccumulator += prompterSpeedPx / 30f
+                val step = scrollAccumulator.toInt()
+                if (step >= 1) {
+                    binding.prompterScroll.scrollBy(0, step)
+                    scrollAccumulator -= step
+                }
+                handler.postDelayed(this, 33L)
             }
         }
     }
@@ -115,7 +127,7 @@ class MainActivity : AppCompatActivity() {
         setupPinchZoom()
         requestRequiredPermissions()
 
-        // Automatic GitHub Release update checker
+        // Check GitHub Releases for newer APKs
         UpdateChecker.checkForUpdates(this)
     }
 
@@ -123,36 +135,36 @@ class MainActivity : AppCompatActivity() {
         val defaultScript = """
             Hey everyone, welcome to Addy Studio!
 
-            This version records full native 1080p video with crystal-clear audio directly into your Gallery under Movies/AddyStudio.
+            This version features Liquid Glass v3 navigation, a Frosted Glass teleprompter, real thumbnail previews, and native 1080p audio & video recording directly to your Gallery.
 
-            Rotate your phone anytime and the teleprompter automatically rotates with you.
+            Rotate your phone anytime and the teleprompter automatically follows your angle.
 
-            Tap the Script button to edit or paste your own script!
+            Tap the Script icon to edit your script or fine-tune the scroll speed!
         """.trimIndent()
 
         val savedScript = prefs.getString("script_text", defaultScript) ?: defaultScript
         prompterSpeedPx = prefs.getInt("prompter_speed", 42)
         prompterFontSp = prefs.getFloat("prompter_font_sp", 22f)
-        prompterAlpha = prefs.getFloat("prompter_alpha", 0.65f)
+        prompterAlpha = prefs.getFloat("prompter_alpha", 0.85f)
         rotationMode = prefs.getInt("rotation_mode", ROTATE_AUTO)
 
         binding.tvPrompterScript.text = savedScript
         binding.tvPrompterScript.textSize = prompterFontSp
         binding.tvSpeed.text = prompterSpeedPx.toString()
-        binding.prompterCard.alpha = prompterAlpha.coerceIn(0.25f, 1.0f)
+        binding.prompterCard.alpha = prompterAlpha.coerceIn(0.35f, 1.0f)
         updateRotationLabel()
     }
 
     private fun setupUi() {
         // Record / Stop shutter
         binding.btnRecord.setOnClickListener {
-            animateTap(it)
+            springTap(it)
             toggleRecording()
         }
 
         // Flip Camera (bottom dock beside shutter)
         binding.btnFlipCamera.setOnClickListener {
-            animateTap(it)
+            springTap(it)
             if (activeRecording != null) return@setOnClickListener
             cameraFacing = if (cameraFacing == CameraSelector.LENS_FACING_FRONT) {
                 CameraSelector.LENS_FACING_BACK
@@ -163,12 +175,12 @@ class MainActivity : AppCompatActivity() {
             startCamera()
         }
 
-        // Mic toggle
+        // Mic toggle (pure vector icons)
         binding.btnMic.setOnClickListener {
-            animateTap(it)
+            springTap(it)
             if (activeRecording != null) return@setOnClickListener
             audioEnabled = !audioEnabled
-            binding.btnMic.text = if (audioEnabled) "🎤" else "🔇"
+            binding.btnMic.setImageResource(if (audioEnabled) R.drawable.ic_mic else R.drawable.ic_mic_off)
             Toast.makeText(
                 this,
                 if (audioEnabled) "Microphone ON" else "Microphone MUTED",
@@ -178,52 +190,49 @@ class MainActivity : AppCompatActivity() {
 
         // Script bottom sheet
         binding.btnScript.setOnClickListener {
-            animateTap(it)
+            springTap(it)
             showScriptSheet()
         }
 
-        // Open latest clip / Gallery list
+        // Saved Clips visual thumbnail sheet
         binding.btnClips.setOnClickListener {
-            animateTap(it)
-            showClipsDialog()
+            springTap(it)
+            showClipsSheet()
         }
 
         // Teleprompter controls
         binding.btnPrompterPlay.setOnClickListener {
-            animateTap(it)
+            springTap(it)
             setPrompterPlaying(!prompterPlaying)
         }
 
         binding.btnPrompterReset.setOnClickListener {
-            animateTap(it)
+            springTap(it)
+            scrollAccumulator = 0f
             binding.prompterScroll.smoothScrollTo(0, 0)
         }
 
         binding.btnSpeedDown.setOnClickListener {
-            animateTap(it)
-            prompterSpeedPx = (prompterSpeedPx - 8).coerceAtLeast(15)
-            binding.tvSpeed.text = prompterSpeedPx.toString()
-            prefs.edit().putInt("prompter_speed", prompterSpeedPx).apply()
+            springTap(it)
+            updatePrompterSpeed(prompterSpeedPx - 8)
         }
 
         binding.btnSpeedUp.setOnClickListener {
-            animateTap(it)
-            prompterSpeedPx = (prompterSpeedPx + 8).coerceAtMost(160)
-            binding.tvSpeed.text = prompterSpeedPx.toString()
-            prefs.edit().putInt("prompter_speed", prompterSpeedPx).apply()
+            springTap(it)
+            updatePrompterSpeed(prompterSpeedPx + 8)
         }
 
         binding.btnPrompterMirror.setOnClickListener {
-            animateTap(it)
+            springTap(it)
             prompterMirrored = !prompterMirrored
             binding.tvPrompterScript.scaleX = if (prompterMirrored) -1f else 1f
             binding.btnPrompterMirror.setBackgroundResource(
-                if (prompterMirrored) R.drawable.bg_teal_pill else R.drawable.bg_glass_pill
+                if (prompterMirrored) R.drawable.bg_liquid_teal else R.drawable.bg_liquid_button
             )
         }
 
         binding.btnPrompterHide.setOnClickListener {
-            animateTap(it)
+            springTap(it)
             prompterVisible = false
             setPrompterPlaying(false)
             binding.prompterCard.visibility = View.GONE
@@ -231,7 +240,7 @@ class MainActivity : AppCompatActivity() {
 
         // Teleprompter rotation pill (Auto / 0° / 90° / -90° / 180°)
         binding.btnRotateMode.setOnClickListener {
-            animateTap(it)
+            springTap(it)
             rotationMode = when (rotationMode) {
                 ROTATE_AUTO -> 0
                 0 -> 90
@@ -244,12 +253,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Zoom preset pills
-        binding.btnZoom1.setOnClickListener { animateTap(it); setZoomRatio(1.0f) }
-        binding.btnZoom15.setOnClickListener { animateTap(it); setZoomRatio(1.5f) }
-        binding.btnZoom2.setOnClickListener { animateTap(it); setZoomRatio(2.0f) }
-        binding.btnZoom3.setOnClickListener { animateTap(it); setZoomRatio(3.0f) }
+        binding.btnZoom1.setOnClickListener { springTap(it); setZoomRatio(1.0f) }
+        binding.btnZoom15.setOnClickListener { springTap(it); setZoomRatio(1.5f) }
+        binding.btnZoom2.setOnClickListener { springTap(it); setZoomRatio(2.0f) }
+        binding.btnZoom3.setOnClickListener { springTap(it); setZoomRatio(3.0f) }
         binding.btnZoomToggle.setOnClickListener {
-            animateTap(it)
+            springTap(it)
             binding.zoomSliderContainer.visibility =
                 if (binding.zoomSliderContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
@@ -265,10 +274,56 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun animateTap(view: View) {
-        view.animate().scaleX(0.92f).scaleY(0.92f).setDuration(75).withEndAction {
-            view.animate().scaleX(1f).scaleY(1f).setDuration(110).start()
-        }.start()
+    private fun updatePrompterSpeed(next: Int) {
+        prompterSpeedPx = next.coerceIn(15, 160)
+        binding.tvSpeed.text = prompterSpeedPx.toString()
+        prefs.edit().putInt("prompter_speed", prompterSpeedPx).apply()
+    }
+
+    /**
+     * Liquid Glass v3 Law 5: Damped spring press (stiffness 340, damping ratio ~0.65).
+     */
+    private fun springTap(view: View) {
+        view.scaleX = 0.88f
+        view.scaleY = 0.88f
+        SpringAnimation(view, DynamicAnimation.SCALE_X, 1f).apply {
+            spring = SpringForce(1f).apply {
+                stiffness = 340f
+                dampingRatio = 0.62f
+            }
+            start()
+        }
+        SpringAnimation(view, DynamicAnimation.SCALE_Y, 1f).apply {
+            spring = SpringForce(1f).apply {
+                stiffness = 340f
+                dampingRatio = 0.62f
+            }
+            start()
+        }
+    }
+
+    /**
+     * Smoothly morphs the red shutter core between a 46dp circle and a small 24dp rounded square.
+     */
+    private fun animateShutterState(isRecording: Boolean) {
+        val targetScale = if (isRecording) 0.52f else 1.0f
+        binding.shutterInner.setBackgroundResource(
+            if (isRecording) R.drawable.bg_shutter_inner_rec else R.drawable.bg_shutter_inner_idle
+        )
+        SpringAnimation(binding.shutterInner, DynamicAnimation.SCALE_X, targetScale).apply {
+            spring = SpringForce(targetScale).apply {
+                stiffness = 340f
+                dampingRatio = 0.68f
+            }
+            start()
+        }
+        SpringAnimation(binding.shutterInner, DynamicAnimation.SCALE_Y, targetScale).apply {
+            spring = SpringForce(targetScale).apply {
+                stiffness = 340f
+                dampingRatio = 0.68f
+            }
+            start()
+        }
     }
 
     private fun setupOrientationListener() {
@@ -301,12 +356,12 @@ class MainActivity : AppCompatActivity() {
         val lp = binding.prompterCard.layoutParams as android.widget.FrameLayout.LayoutParams
         if (isSideways) {
             lp.width = (360 * density).toInt()
-            lp.height = (220 * density).toInt()
+            lp.height = (224 * density).toInt()
             lp.gravity = android.view.Gravity.CENTER
             lp.topMargin = 0
         } else {
-            lp.width = (325 * density).toInt()
-            lp.height = (220 * density).toInt()
+            lp.width = (328 * density).toInt()
+            lp.height = (226 * density).toInt()
             lp.gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
             lp.topMargin = (62 * density).toInt()
         }
@@ -317,15 +372,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateRotationLabel() {
         val targetAngle = if (rotationMode == ROTATE_AUTO) detectedAngle else rotationMode
-        binding.btnRotateMode.text = if (rotationMode == ROTATE_AUTO) {
+        binding.tvRotateMode.text = if (rotationMode == ROTATE_AUTO) {
             "Auto $targetAngle°"
         } else {
             "${rotationMode}°"
         }
         binding.btnRotateMode.setBackgroundResource(
-            if (rotationMode == ROTATE_AUTO) R.drawable.bg_teal_pill else R.drawable.bg_amber_pill
+            if (rotationMode == ROTATE_AUTO) R.drawable.bg_liquid_teal else R.drawable.bg_liquid_amber
         )
-        binding.btnRotateMode.setTextColor(
+        binding.tvRotateMode.setTextColor(
             ContextCompat.getColor(
                 this,
                 if (rotationMode == ROTATE_AUTO) R.color.studio_teal else R.color.studio_amber
@@ -362,15 +417,19 @@ class MainActivity : AppCompatActivity() {
         } else 0
         binding.seekZoom.progress = progress
 
-        binding.btnZoom1.setBackgroundResource(if (kotlin.math.abs(clamped - 1.0f) < 0.12f) R.drawable.bg_amber_pill else 0)
-        binding.btnZoom15.setBackgroundResource(if (kotlin.math.abs(clamped - 1.5f) < 0.12f) R.drawable.bg_amber_pill else 0)
-        binding.btnZoom2.setBackgroundResource(if (kotlin.math.abs(clamped - 2.0f) < 0.12f) R.drawable.bg_amber_pill else 0)
-        binding.btnZoom3.setBackgroundResource(if (kotlin.math.abs(clamped - 3.0f) < 0.12f) R.drawable.bg_amber_pill else 0)
+        binding.btnZoom1.setBackgroundResource(if (kotlin.math.abs(clamped - 1.0f) < 0.12f) R.drawable.bg_liquid_amber else 0)
+        binding.btnZoom15.setBackgroundResource(if (kotlin.math.abs(clamped - 1.5f) < 0.12f) R.drawable.bg_liquid_amber else 0)
+        binding.btnZoom2.setBackgroundResource(if (kotlin.math.abs(clamped - 2.0f) < 0.12f) R.drawable.bg_liquid_amber else 0)
+        binding.btnZoom3.setBackgroundResource(if (kotlin.math.abs(clamped - 3.0f) < 0.12f) R.drawable.bg_liquid_amber else 0)
     }
 
     private fun setPrompterPlaying(playing: Boolean) {
         prompterPlaying = playing
-        binding.btnPrompterPlay.text = if (playing) "Pause" else "Play"
+        binding.tvPrompterPlay.text = if (playing) "Pause" else "Play"
+        binding.ivPrompterPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        binding.btnPrompterPlay.setBackgroundResource(
+            if (playing) R.drawable.bg_liquid_teal else R.drawable.bg_liquid_pill
+        )
         handler.removeCallbacks(scrollRunnable)
         if (playing) {
             handler.post(scrollRunnable)
@@ -487,17 +546,18 @@ class MainActivity : AppCompatActivity() {
             when (event) {
                 is VideoRecordEvent.Start -> {
                     recStartMs = System.currentTimeMillis()
-                    binding.shutterInner.setBackgroundResource(R.drawable.bg_shutter_inner_rec)
+                    animateShutterState(true)
                     binding.tvRecTimer.visibility = View.VISIBLE
                     handler.post(timerRunnable)
                     if (prompterVisible) {
+                        scrollAccumulator = 0f
                         binding.prompterScroll.scrollTo(0, 0)
                         setPrompterPlaying(true)
                     }
                 }
                 is VideoRecordEvent.Finalize -> {
                     activeRecording = null
-                    binding.shutterInner.setBackgroundResource(R.drawable.bg_shutter_inner_idle)
+                    animateShutterState(false)
                     binding.tvRecTimer.visibility = View.GONE
                     handler.removeCallbacks(timerRunnable)
                     setPrompterPlaying(false)
@@ -510,12 +570,10 @@ class MainActivity : AppCompatActivity() {
                             "Saved to Gallery: Movies/AddyStudio",
                             Toast.LENGTH_LONG
                         ).show()
-                        // Open native PreviewActivity immediately with crystal-clear audio playback
-                        val intent = Intent(this, PreviewActivity::class.java).apply {
+                        startActivity(Intent(this, PreviewActivity::class.java).apply {
                             putExtra(PreviewActivity.EXTRA_VIDEO_URI, savedUri.toString())
                             putExtra(PreviewActivity.EXTRA_VIDEO_TITLE, name)
-                        }
-                        startActivity(intent)
+                        })
                     } else {
                         Toast.makeText(
                             this,
@@ -532,14 +590,47 @@ class MainActivity : AppCompatActivity() {
         val dialog = BottomSheetDialog(this)
         val view = layoutInflater.inflate(R.layout.bottom_sheet_script, null)
         val etScript = view.findViewById<EditText>(R.id.etScript)
+        val seekSpeed = view.findViewById<SeekBar>(R.id.seekSpeed)
+        val tvSpeedVal = view.findViewById<TextView>(R.id.tvSheetSpeedValue)
         val seekFontSize = view.findViewById<SeekBar>(R.id.seekFontSize)
+        val tvFontVal = view.findViewById<TextView>(R.id.tvSheetFontValue)
         val seekOpacity = view.findViewById<SeekBar>(R.id.seekOpacity)
+        val tvOpacityVal = view.findViewById<TextView>(R.id.tvSheetOpacityValue)
         val btnSave = view.findViewById<TextView>(R.id.btnSaveScript)
         val btnShowHide = view.findViewById<TextView>(R.id.btnSheetShowPrompter)
 
         etScript.setText(binding.tvPrompterScript.text)
+
+        seekSpeed.progress = (prompterSpeedPx - 15).coerceIn(0, 145)
+        tvSpeedVal.text = "$prompterSpeedPx px/s"
+        seekSpeed.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                tvSpeedVal.text = "${15 + p} px/s"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
         seekFontSize.progress = (prompterFontSp - 14f).toInt().coerceIn(0, 26)
-        seekOpacity.progress = ((prompterAlpha - 0.2f) * 100f).toInt().coerceIn(0, 80)
+        tvFontVal.text = "${prompterFontSp.toInt()} sp"
+        seekFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                tvFontVal.text = "${14 + p} sp"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+
+        val initialAlphaPct = ((prompterAlpha - 0.25f) * 100f).toInt().coerceIn(0, 75)
+        seekOpacity.progress = initialAlphaPct
+        tvOpacityVal.text = "${(prompterAlpha * 100).toInt()}%"
+        seekOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                tvOpacityVal.text = "${25 + p}%"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
 
         btnShowHide.text = if (prompterVisible) "Hide Prompter" else "Show Prompter"
         btnShowHide.setOnClickListener {
@@ -551,12 +642,14 @@ class MainActivity : AppCompatActivity() {
 
         btnSave.setOnClickListener {
             val newScript = etScript.text.toString()
+            val newSpeed = 15 + seekSpeed.progress
             prompterFontSp = 14f + seekFontSize.progress
-            prompterAlpha = 0.2f + (seekOpacity.progress / 100f)
+            prompterAlpha = 0.25f + (seekOpacity.progress / 100f)
 
+            updatePrompterSpeed(newSpeed)
             binding.tvPrompterScript.text = newScript
             binding.tvPrompterScript.textSize = prompterFontSp
-            binding.prompterCard.alpha = prompterAlpha.coerceIn(0.25f, 1.0f)
+            binding.prompterCard.alpha = prompterAlpha.coerceIn(0.35f, 1.0f)
 
             prompterVisible = true
             binding.prompterCard.visibility = View.VISIBLE
@@ -567,7 +660,7 @@ class MainActivity : AppCompatActivity() {
                 .putFloat("prompter_alpha", prompterAlpha)
                 .apply()
 
-            Toast.makeText(this, "Script saved", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Script & speed saved", Toast.LENGTH_SHORT).show()
             dialog.dismiss()
         }
 
@@ -575,11 +668,15 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun showClipsDialog() {
-        val uris = mutableListOf<Pair<String, Uri>>()
+    /**
+     * Frosted Glass 2-column thumbnail gallery sheet (shows actual video frames & durations!).
+     */
+    private fun showClipsSheet() {
+        val clips = mutableListOf<SavedClip>()
         val projection = arrayOf(
             MediaStore.Video.Media._ID,
-            MediaStore.Video.Media.DISPLAY_NAME
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DURATION
         )
         val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
@@ -597,39 +694,53 @@ class MainActivity : AppCompatActivity() {
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
             val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
-            while (cursor.moveToNext() && uris.size < 25) {
+            val durCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+            while (cursor.moveToNext() && clips.size < 40) {
                 val id = cursor.getLong(idCol)
-                val name = cursor.getString(nameCol)
+                val name = cursor.getString(nameCol) ?: "AddyStudio.mp4"
+                val dur = cursor.getLong(durCol)
                 val uri = Uri.withAppendedPath(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id.toString())
-                uris.add(name to uri)
+                clips.add(SavedClip(id, name, uri, dur))
             }
         }
 
-        if (uris.isEmpty()) {
+        val dialog = BottomSheetDialog(this)
+        val view = layoutInflater.inflate(R.layout.bottom_sheet_clips, null)
+        val tvHeading = view.findViewById<TextView>(R.id.tvClipsHeading)
+        val btnClose = view.findViewById<ImageView>(R.id.btnCloseClips)
+        val rvClips = view.findViewById<RecyclerView>(R.id.rvClips)
+        val tvNoClips = view.findViewById<TextView>(R.id.tvNoClips)
+
+        tvHeading.text = "Saved Videos (${clips.size})"
+        btnClose.setOnClickListener { dialog.dismiss() }
+
+        if (clips.isEmpty()) {
+            rvClips.visibility = View.GONE
+            tvNoClips.visibility = View.VISIBLE
             val fallback = lastSavedUri
             if (fallback != null) {
-                startActivity(Intent(this, PreviewActivity::class.java).apply {
-                    putExtra(PreviewActivity.EXTRA_VIDEO_URI, fallback.toString())
-                    putExtra(PreviewActivity.EXTRA_VIDEO_TITLE, "Latest Recording")
-                })
-            } else {
-                Toast.makeText(this, "No videos saved yet in Movies/AddyStudio", Toast.LENGTH_SHORT).show()
+                tvNoClips.text = "Tap to play your latest recording"
+                tvNoClips.setOnClickListener {
+                    dialog.dismiss()
+                    startActivity(Intent(this, PreviewActivity::class.java).apply {
+                        putExtra(PreviewActivity.EXTRA_VIDEO_URI, fallback.toString())
+                        putExtra(PreviewActivity.EXTRA_VIDEO_TITLE, "Latest Recording")
+                    })
+                }
             }
-            return
+        } else {
+            rvClips.layoutManager = GridLayoutManager(this, 2)
+            rvClips.adapter = ClipAdapter(clips, contentResolver) { clip ->
+                dialog.dismiss()
+                startActivity(Intent(this, PreviewActivity::class.java).apply {
+                    putExtra(PreviewActivity.EXTRA_VIDEO_URI, clip.uri.toString())
+                    putExtra(PreviewActivity.EXTRA_VIDEO_TITLE, clip.title)
+                })
+            }
         }
 
-        val names = uris.map { it.first }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Saved Videos (${uris.size})")
-            .setItems(names) { _, idx ->
-                val (name, uri) = uris[idx]
-                startActivity(Intent(this, PreviewActivity::class.java).apply {
-                    putExtra(PreviewActivity.EXTRA_VIDEO_URI, uri.toString())
-                    putExtra(PreviewActivity.EXTRA_VIDEO_TITLE, name)
-                })
-            }
-            .setNegativeButton("Close", null)
-            .show()
+        dialog.setContentView(view)
+        dialog.show()
     }
 
     override fun onDestroy() {

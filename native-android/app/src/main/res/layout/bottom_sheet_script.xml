@@ -2,9 +2,20 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/surface_dark"
+    android:background="@drawable/bg_frosted_sheet"
     android:orientation="vertical"
-    android:padding="18dp">
+    android:paddingStart="18dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="18dp"
+    android:paddingBottom="24dp">
+
+    <!-- Drag handle -->
+    <View
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="14dp"
+        android:background="@drawable/bg_liquid_pill" />
 
     <TextView
         android:layout_width="match_parent"
@@ -17,9 +28,9 @@
     <EditText
         android:id="@+id/etScript"
         android:layout_width="match_parent"
-        android:layout_height="190dp"
+        android:layout_height="168dp"
         android:layout_marginTop="12dp"
-        android:background="@drawable/bg_glass_card"
+        android:background="@drawable/bg_frosted_card"
         android:gravity="top|start"
         android:hint="Paste or type your script here..."
         android:inputType="textMultiLine"
@@ -28,13 +39,65 @@
         android:textColorHint="@color/text_secondary"
         android:textSize="14sp" />
 
-    <TextView
-        android:layout_width="wrap_content"
+    <!-- Scroll Speed Slider with live readout -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="14dp"
-        android:text="Font Size"
-        android:textColor="@color/text_secondary"
-        android:textSize="12sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Scroll Speed"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvSheetSpeedValue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="42 px/s"
+            android:textColor="@color/studio_teal"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <SeekBar
+        android:id="@+id/seekSpeed"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:max="145"
+        android:progress="27"
+        android:progressTint="@color/studio_teal"
+        android:thumbTint="#FFFFFF" />
+
+    <!-- Font Size Slider -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Font Size"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvSheetFontValue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="22 sp"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp" />
+    </LinearLayout>
 
     <SeekBar
         android:id="@+id/seekFontSize"
@@ -45,21 +108,38 @@
         android:progressTint="@color/shutter_red"
         android:thumbTint="#FFFFFF" />
 
-    <TextView
-        android:layout_width="wrap_content"
+    <!-- Frosted Glass Opacity Slider -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:text="Teleprompter Background Opacity"
-        android:textColor="@color/text_secondary"
-        android:textSize="12sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Frosted Glass Opacity"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvSheetOpacityValue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="78%"
+            android:textColor="@color/text_primary"
+            android:textSize="12sp" />
+    </LinearLayout>
 
     <SeekBar
         android:id="@+id/seekOpacity"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:max="80"
-        android:progress="45"
-        android:progressTint="@color/studio_teal"
+        android:max="75"
+        android:progress="53"
+        android:progressTint="@color/studio_amber"
         android:thumbTint="#FFFFFF" />
 
     <LinearLayout
@@ -73,11 +153,11 @@
             android:id="@+id/btnSheetShowPrompter"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:background="@drawable/bg_glass_pill"
+            android:background="@drawable/bg_liquid_pill"
             android:gravity="center"
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
-            android:text="Show / Hide"
+            android:text="Hide Prompter"
             android:textColor="@color/text_primary"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -87,10 +167,10 @@
             android:layout_width="wrap_content"
             android:layout_height="40dp"
             android:layout_marginStart="10dp"
-            android:background="@drawable/bg_teal_pill"
+            android:background="@drawable/bg_liquid_teal"
             android:gravity="center"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp"
+            android:paddingStart="22dp"
+            android:paddingEnd="22dp"
             android:text="Save Script"
             android:textColor="@color/studio_teal"
             android:textSize="12sp"

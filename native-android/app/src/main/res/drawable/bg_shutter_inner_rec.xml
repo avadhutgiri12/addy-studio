@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Small sleek rounded red stop square (scaled down to 24dp via spring in MainActivity) -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <solid android:color="@color/shutter_red" />
-    <corners android:radius="8dp" />
+    <corners android:radius="7dp" />
 </shape>

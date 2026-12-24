@@ -9,7 +9,7 @@ import java.net.URL
 import kotlin.concurrent.thread
 
 object UpdateChecker {
-    private const val CURRENT_VERSION = "2.0.0"
+    private const val CURRENT_VERSION = "2.1.0"
     private const val RELEASES_API =
         "https://api.github.com/repos/avadhutgiri12/addy-studio/releases/latest"
 
