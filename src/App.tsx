@@ -51,6 +51,10 @@ import { ScriptPanel } from './components/ScriptPanel';
 import { FiltersPanel } from './components/FiltersPanel';
 import { ClipsPanel } from './components/ClipsPanel';
 import { ClipPreviewModal } from './components/ClipPreviewModal';
+import { Toast, ToastMessage } from './components/Toast';
+import { UpdateModal } from './components/UpdateModal';
+import { saveRecordedClip } from './lib/download';
+import { APP_VERSION, checkForAppUpdate, UpdateInfo } from './lib/version';
 
 const INITIAL_PROMPTER: TeleprompterSettings = {
   enabled: true,
@@ -154,6 +158,23 @@ export function App() {
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('script');
 
+  // Toast popup & GitHub Release auto-update state
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback(
+    (type: ToastMessage['type'], title: string, description?: string, durationMs = 4200) => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      setToast({ id: Date.now(), type, title, description });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, durationMs);
+    },
+    []
+  );
+
   // Refs for streaming/compositing
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -207,6 +228,19 @@ export function App() {
   useEffect(() => {
     saveScripts(scripts);
   }, [scripts]);
+
+  // Check GitHub Releases for a newer version automatically when app opens
+  useEffect(() => {
+    let active = true;
+    checkForAppUpdate().then((info) => {
+      if (active && info) {
+        setUpdateInfo(info);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Listen to physical mobile phone orientation & tilt changes (works even if screen lock is ON)
   useEffect(() => {
@@ -401,10 +435,32 @@ export function App() {
       setCameraReady(true);
       await refreshDevices();
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Unable to access camera/microphone.';
-      setCameraError(msg);
-      setCameraReady(false);
+      // Android mic conflict fallback (e.g. "Addy Studio cannot record now as Google is recording")
+      try {
+        const videoOnly = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
+          audio: false,
+        });
+        streamRef.current = videoOnly;
+        if (videoRef.current) {
+          videoRef.current.srcObject = videoOnly;
+          await videoRef.current.play().catch(() => {});
+        }
+        setCameraReady(true);
+        setMicMuted(true);
+        showToast(
+          'info',
+          'Microphone busy (video-only)',
+          'Another app (like Google Assistant) is using the mic. Recording video without audio.',
+          6000
+        );
+        await refreshDevices();
+      } catch {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to access camera/microphone.';
+        setCameraError(msg);
+        setCameraReady(false);
+      }
     }
   }, [cameraFacing, micMuted, refreshDevices, selectedAudioId, selectedVideoId, stopMediaStream, useDemoFeed]);
 
@@ -775,15 +831,23 @@ export function App() {
     }
   }, [prompter.autoStartOnRecord, prompter.enabled, recordingState]);
 
-  const handleDownloadClip = useCallback((clip: RecordedClip) => {
-    const a = document.createElement('a');
-    a.href = clip.url;
-    const safeTitle = clip.title.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase();
-    a.download = `${safeTitle}-${clip.width}x${clip.height}-${clip.fps}fps.${clip.extension}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  }, []);
+  const handleDownloadClip = useCallback(
+    async (clip: RecordedClip) => {
+      showToast('info', 'Saving video...', `${clip.title} (${clip.width}×${clip.height})`, 8000);
+      const result = await saveRecordedClip(clip);
+      if (result.ok) {
+        showToast(
+          'success',
+          'Download complete!',
+          result.message || `Saved to ${result.location || 'device'}`,
+          5000
+        );
+      } else {
+        showToast('error', 'Download failed', result.message, 5500);
+      }
+    },
+    [showToast]
+  );
 
   const handleDeleteClip = useCallback((id: string) => {
     setClips((prev) => {
@@ -1407,7 +1471,9 @@ export function App() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <SlidersHorizontal className="h-3 w-3" />
-                  <span>{codecInfo.label}</span>
+                  <span>
+                    v{APP_VERSION} • {codecInfo.label}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1 font-mono-nums">
                   <kbd className="rounded bg-zinc-900 px-1 py-0.5 text-zinc-400">R</kbd>Rec
@@ -1421,11 +1487,11 @@ export function App() {
         {/* Mobile Slide-Up Bottom Sheet Drawer */}
         {mobileSheetOpen && (
           <div
-            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-[2px] lg:hidden"
+            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-[2px] animate-fade-in lg:hidden"
             onClick={() => setMobileSheetOpen(false)}
           >
             <div
-              className="flex max-h-[72dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-white/15 bg-[#121315] shadow-2xl"
+              className="flex max-h-[72dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t border-white/15 bg-[#121315] shadow-2xl animate-sheet-up"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Drag handle + Tab header */}
@@ -1486,6 +1552,12 @@ export function App() {
         onDownload={handleDownloadClip}
         onDelete={handleDeleteClip}
       />
+
+      {/* Download / Status Popup Toast */}
+      <Toast toast={toast} onDismiss={() => setToast(null)} />
+
+      {/* GitHub Release Auto-Update Popup Card */}
+      <UpdateModal update={updateInfo} onDismiss={() => setUpdateInfo(null)} />
     </div>
   );
 }
