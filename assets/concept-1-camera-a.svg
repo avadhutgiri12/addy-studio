@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <!-- Clean crisp off-white canvas -->
+  <rect width="512" height="512" rx="112" fill="#F5F5F4" />
+
+  <!-- Bold geometric "A" with golden-ratio negative-space camera sweep (inspired by ref #15 & #11) -->
+  <path
+    d="M214 110C224 91 251 91 261 110L396 368C404 383 393 402 375 402H315C299 402 287 390 282 374C268 334 228 310 184 316C166 318 149 326 136 338L109 390C105 397 98 402 90 402H90"
+    fill="none"
+  />
+  <!-- Left leg + swept arch of A -->
+  <path
+    d="M218 106C228 88 254 88 264 106L392 350C402 368 389 390 368 390H308C295 390 284 381 280 369C266 326 226 300 182 308C158 312 138 325 124 345L108 377C102 385 93 390 83 390H116C100 390 89 373 96 359L218 106Z"
+    fill="#111113"
+    fill-opacity="0"
+  />
+
+  <!-- Crisp constructed geometric A with lens ring counter + diagonal negative-space channel -->
+  <g transform="translate(256, 260)">
+    <!-- Solid A silhouette -->
+    <path
+      d="M-36,-152 C-26,-172 4,-172 14,-152 L144,106 C152,122 140,142 122,142 L68,142 C56,142 46,134 42,122 L28,84 C-2,96 -36,96 -64,84 L-78,122 C-82,134 -92,142 -104,142 L-144,142 C-162,142 -174,122 -166,106 Z"
+      fill="#111113"
+    />
+    <!-- Sweeping negative-space arc cutting right leg (inspired by ref #15) -->
+    <path
+      d="M-126,112 C-76,34 44,12 142,68 L156,104 C54,48 -58,64 -112,138 Z"
+      fill="#F5F5F4"
+    />
+    <!-- Clean circular camera lens negative-space counter -->
+    <circle cx="-12" cy="-16" r="40" fill="#F5F5F4" />
+    <!-- Signature single red REC dot inside lens -->
+    <circle cx="-12" cy="-16" r="20" fill="#EF4444" />
+  </g>
+</svg>

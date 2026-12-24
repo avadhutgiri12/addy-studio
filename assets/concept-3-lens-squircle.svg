@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <!-- Crisp light neutral canvas -->
+  <rect width="512" height="512" rx="112" fill="#F4F4F5" />
+
+  <!-- Bold rounded squircle mark (inspired directly by ref #5) -->
+  <rect x="96" y="96" width="320" height="320" rx="88" fill="#111113" />
+
+  <!-- Clean diagonal negative-space light channels carving a lens & teleprompter frame -->
+  <path d="M76 238L268 112" stroke="#F4F4F5" stroke-width="24" stroke-linecap="round" />
+  <path d="M126 392L384 316" stroke="#F4F4F5" stroke-width="24" stroke-linecap="round" />
+
+  <!-- Bold central negative-space lens ring -->
+  <circle cx="246" cy="264" r="66" stroke="#F4F4F5" stroke-width="28" />
+
+  <!-- Tiny red REC dot in upper-right corner (signature studio accent from ref #11 & #5) -->
+  <circle cx="348" cy="176" r="21" fill="#EF4444" />
+</svg>
