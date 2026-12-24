@@ -6,87 +6,112 @@ export interface SaveClipResult {
   location?: string;
 }
 
+const CHUNK_BYTE_SIZE = 192 * 1024; // Multiple of 3 bytes (196,608) for clean base64 encoding
+
 function sanitizeFilename(clip: RecordedClip): string {
   const safeTitle = clip.title.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase() || 'addy-take';
   const ts = new Date().toISOString().slice(11, 19).replace(/:/g, '');
   return `${safeTitle}-${ts}.${clip.extension}`;
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const base64 = result.includes(',') ? result.split(',')[1] : result;
-      if (!base64) {
-        reject(new Error('Encoded video data was empty'));
-        return;
-      }
-      resolve(base64);
-    };
-    reader.onerror = () => reject(new Error('Failed to read video file'));
-    reader.readAsDataURL(blob);
-  });
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    const sub = bytes.subarray(i, i + step);
+    binary += String.fromCharCode(...sub);
+  }
+  return btoa(binary);
 }
 
 type NativeWindow = Window & {
   AddyNative?: {
-    saveVideo?: (base64Data: string, filename: string, mimeType: string) => string;
+    beginSave?: (filename: string, mimeType: string) => string;
+    appendChunk?: (chunkBase64: string) => string;
+    finishSave?: () => string;
+    cancelSave?: () => void;
+    requestAppPermissions?: () => void;
   };
   Capacitor?: {
     isNativePlatform?: () => boolean;
-    Plugins?: {
-      Filesystem?: {
-        writeFile: (opts: {
-          path: string;
-          data: string;
-          directory: string;
-          recursive?: boolean;
-        }) => Promise<{ uri?: string }>;
-      };
-      Share?: {
-        share: (opts: {
-          title?: string;
-          text?: string;
-          url?: string;
-          dialogTitle?: string;
-        }) => Promise<void>;
-      };
-    };
   };
 };
 
 /**
- * Save a recorded video clip directly into Android Gallery (Movies/AddyStudio)
- * via our native MediaStore bridge on APK builds, with clean fallbacks for web.
+ * Stream a recorded video clip directly into Android Gallery (Movies/AddyStudio)
+ * in small clean Base64 chunks — completely eliminates `bad base-64` errors on large clips.
  */
-export async function saveRecordedClip(clip: RecordedClip): Promise<SaveClipResult> {
+export async function saveRecordedClip(
+  clip: RecordedClip,
+  onProgress?: (percent: number) => void
+): Promise<SaveClipResult> {
   const filename = sanitizeFilename(clip);
   const win = window as NativeWindow;
-  const isNative = Boolean(win.Capacitor?.isNativePlatform?.() || win.AddyNative?.saveVideo);
 
-  // 1. Primary Android APK path: Direct MediaStore Gallery save (Movies/AddyStudio)
-  if (win.AddyNative?.saveVideo) {
+  // 1. Primary Android APK path: Chunked native MediaStore bridge
+  if (
+    win.AddyNative?.beginSave &&
+    win.AddyNative?.appendChunk &&
+    win.AddyNative?.finishSave
+  ) {
     try {
-      const base64 = await blobToBase64(clip.blob);
-      const raw = win.AddyNative.saveVideo(
-        base64,
-        filename,
-        clip.mimeType || 'video/mp4'
-      );
-      const parsed = JSON.parse(raw) as { ok?: boolean; path?: string; error?: string };
-      if (parsed.ok) {
+      const startRaw = win.AddyNative.beginSave(filename, clip.mimeType || 'video/mp4');
+      const startRes = JSON.parse(startRaw) as { ok?: boolean; error?: string };
+      if (!startRes.ok) {
         return {
-          ok: true,
-          location: parsed.path || `Movies/AddyStudio/${filename}`,
-          message: `Saved to Gallery: ${parsed.path || `Movies/AddyStudio/${filename}`}`,
+          ok: false,
+          message: startRes.error || 'Could not start Gallery save.',
         };
       }
+
+      const buffer = await clip.blob.arrayBuffer();
+      const totalBytes = buffer.byteLength;
+      if (totalBytes === 0) {
+        win.AddyNative.cancelSave?.();
+        return { ok: false, message: 'Recorded video file is empty.' };
+      }
+
+      let offset = 0;
+      while (offset < totalBytes) {
+        const end = Math.min(offset + CHUNK_BYTE_SIZE, totalBytes);
+        const slice = new Uint8Array(buffer, offset, end - offset);
+        const chunkBase64 = uint8ToBase64(slice);
+
+        const appendRaw = win.AddyNative.appendChunk(chunkBase64);
+        const appendRes = JSON.parse(appendRaw) as { ok?: boolean; error?: string };
+        if (!appendRes.ok) {
+          win.AddyNative.cancelSave?.();
+          return {
+            ok: false,
+            message: appendRes.error || 'Failed writing video chunk.',
+          };
+        }
+
+        offset = end;
+        onProgress?.(Math.min(99, Math.round((offset / totalBytes) * 100)));
+      }
+
+      const finishRaw = win.AddyNative.finishSave();
+      const finishRes = JSON.parse(finishRaw) as {
+        ok?: boolean;
+        path?: string;
+        error?: string;
+      };
+      if (!finishRes.ok) {
+        return {
+          ok: false,
+          message: finishRes.error || 'Could not finalize video in Gallery.',
+        };
+      }
+
+      onProgress?.(100);
       return {
-        ok: false,
-        message: parsed.error || 'Could not save video to Gallery.',
+        ok: true,
+        location: finishRes.path || `Movies/AddyStudio/${filename}`,
+        message: `Saved to Gallery: ${finishRes.path || `Movies/AddyStudio/${filename}`}`,
       };
     } catch (err) {
+      win.AddyNative.cancelSave?.();
       return {
         ok: false,
         message: err instanceof Error ? err.message : 'Native Gallery save failed.',
@@ -94,41 +119,7 @@ export async function saveRecordedClip(clip: RecordedClip): Promise<SaveClipResu
     }
   }
 
-  // 2. Backup Capacitor Filesystem + Share sheet (if native bridge missing)
-  if (isNative && win.Capacitor?.Plugins?.Filesystem) {
-    try {
-      const base64 = await blobToBase64(clip.blob);
-      const savedPath = `AddyStudio/${filename}`;
-      const result = await win.Capacitor.Plugins.Filesystem.writeFile({
-        path: savedPath,
-        data: base64,
-        directory: 'DOCUMENTS',
-        recursive: true,
-      });
-
-      if (win.Capacitor.Plugins.Share && result?.uri) {
-        await win.Capacitor.Plugins.Share.share({
-          title: clip.title,
-          text: `Recorded with Addy Studio (${clip.width}×${clip.height})`,
-          url: result.uri,
-          dialogTitle: 'Save video to Gallery',
-        }).catch(() => {});
-      }
-
-      return {
-        ok: true,
-        location: `Documents/${savedPath}`,
-        message: `Saved to Documents/${savedPath}`,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        message: err instanceof Error ? err.message : 'Filesystem save failed.',
-      };
-    }
-  }
-
-  // 3. Standard browser download link (Desktop / Mobile Web)
+  // 2. Standard browser download link (Desktop / Mobile Web)
   try {
     const url = clip.url || URL.createObjectURL(clip.blob);
     const a = document.createElement('a');

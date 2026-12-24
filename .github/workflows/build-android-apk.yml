@@ -38,12 +38,12 @@ jobs:
         run: npm run build
 
       - name: Install Capacitor packages
-        run: npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/filesystem@6 @capacitor/share@6
+        run: npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
       - name: Add Android platform
         run: npx cap add android
 
-      - name: Configure Android permissions (Camera & Microphone)
+      - name: Configure Android permissions (Camera, Mic & Storage)
         run: |
           python3 - <<'EOF'
           from pathlib import Path
@@ -68,7 +68,7 @@ jobs:
               manifest_path.write_text(text, encoding="utf-8")
           EOF
 
-      - name: Inject native MediaStore Gallery saver into MainActivity
+      - name: Inject chunked MediaStore Gallery saver & runtime permissions into MainActivity
         run: |
           python3 - <<'EOF'
           from pathlib import Path
@@ -88,9 +88,9 @@ jobs:
 
           bridge_code = f'''package {pkg_name};
 
+          import android.app.Activity;
           import android.content.ContentResolver;
           import android.content.ContentValues;
-          import android.content.Context;
           import android.media.MediaScannerConnection;
           import android.net.Uri;
           import android.os.Build;
@@ -104,79 +104,160 @@ jobs:
           import org.json.JSONObject;
 
           public class AddyNativeBridge {{
-              private final Context context;
+              private final Activity activity;
+              private OutputStream currentOut = null;
+              private Uri currentUri = null;
+              private File currentFile = null;
+              private String currentFilename = null;
+              private String currentMime = "video/mp4";
 
-              public AddyNativeBridge(Context context) {{
-                  this.context = context.getApplicationContext();
+              public AddyNativeBridge(Activity activity) {{
+                  this.activity = activity;
+              }}
+
+              private synchronized void cleanupInternal() {{
+                  try {{
+                      if (currentOut != null) {{
+                          currentOut.close();
+                      }}
+                  }} catch (Exception ignored) {{}}
+                  currentOut = null;
+                  if (currentUri != null) {{
+                      try {{
+                          activity.getContentResolver().delete(currentUri, null, null);
+                      }} catch (Exception ignored) {{}}
+                      currentUri = null;
+                  }}
+                  if (currentFile != null && currentFile.exists()) {{
+                      currentFile.delete();
+                  }}
+                  currentFile = null;
+                  currentFilename = null;
               }}
 
               @JavascriptInterface
-              public String saveVideo(String base64Data, String filename, String mimeType) {{
+              public synchronized String beginSave(String filename, String mimeType) {{
                   JSONObject result = new JSONObject();
+                  cleanupInternal();
                   try {{
-                      byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
-                      String safeMime = (mimeType != null && !mimeType.isEmpty())
+                      currentFilename = (filename != null && !filename.isEmpty()) ? filename : "addy-studio-video.mp4";
+                      currentMime = (mimeType != null && !mimeType.isEmpty())
                           ? mimeType.split(";")[0].trim()
                           : "video/mp4";
 
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
                           ContentValues values = new ContentValues();
-                          values.put(MediaStore.Video.Media.DISPLAY_NAME, filename);
-                          values.put(MediaStore.Video.Media.MIME_TYPE, safeMime);
+                          values.put(MediaStore.Video.Media.DISPLAY_NAME, currentFilename);
+                          values.put(MediaStore.Video.Media.MIME_TYPE, currentMime);
                           values.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/AddyStudio");
                           values.put(MediaStore.Video.Media.IS_PENDING, 1);
 
-                          ContentResolver resolver = context.getContentResolver();
+                          ContentResolver resolver = activity.getContentResolver();
                           Uri uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
                           if (uri == null) {{
                               result.put("ok", false);
                               result.put("error", "MediaStore insert failed");
                               return result.toString();
                           }}
-
-                          try (OutputStream out = resolver.openOutputStream(uri)) {{
-                              if (out == null) {{
-                                  throw new RuntimeException("Could not open MediaStore output stream");
-                              }}
-                              out.write(bytes);
-                              out.flush();
+                          currentUri = uri;
+                          currentOut = resolver.openOutputStream(uri);
+                          if (currentOut == null) {{
+                              cleanupInternal();
+                              result.put("ok", false);
+                              result.put("error", "Cannot open Gallery stream");
+                              return result.toString();
                           }}
-
-                          values.clear();
-                          values.put(MediaStore.Video.Media.IS_PENDING, 0);
-                          resolver.update(uri, values, null, null);
-
-                          result.put("ok", true);
-                          result.put("path", "Movies/AddyStudio/" + filename);
-                          return result.toString();
                       }} else {{
                           File moviesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
                           File appDir = new File(moviesDir, "AddyStudio");
                           if (!appDir.exists()) {{
                               appDir.mkdirs();
                           }}
-                          File outFile = new File(appDir, filename);
-                          try (FileOutputStream fos = new FileOutputStream(outFile)) {{
-                              fos.write(bytes);
-                              fos.flush();
-                          }}
-                          MediaScannerConnection.scanFile(
-                              context,
-                              new String[] {{ outFile.getAbsolutePath() }},
-                              new String[] {{ safeMime }},
-                              null
-                          );
-                          result.put("ok", true);
-                          result.put("path", "Movies/AddyStudio/" + filename);
-                          return result.toString();
+                          currentFile = new File(appDir, currentFilename);
+                          currentOut = new FileOutputStream(currentFile);
                       }}
+
+                      result.put("ok", true);
+                      return result.toString();
                   }} catch (Exception e) {{
+                      cleanupInternal();
                       try {{
                           result.put("ok", false);
-                          result.put("error", e.getMessage() != null ? e.getMessage() : "Save error");
+                          result.put("error", e.getMessage() != null ? e.getMessage() : "beginSave error");
                       }} catch (Exception ignored) {{}}
                       return result.toString();
                   }}
+              }}
+
+              @JavascriptInterface
+              public synchronized String appendChunk(String chunkBase64) {{
+                  JSONObject result = new JSONObject();
+                  try {{
+                      if (currentOut == null) {{
+                          result.put("ok", false);
+                          result.put("error", "Save session not started");
+                          return result.toString();
+                      }}
+                      byte[] bytes = Base64.decode(chunkBase64, Base64.NO_WRAP);
+                      currentOut.write(bytes);
+                      result.put("ok", true);
+                      return result.toString();
+                  }} catch (Exception e) {{
+                      cleanupInternal();
+                      try {{
+                          result.put("ok", false);
+                          result.put("error", e.getMessage() != null ? e.getMessage() : "appendChunk error");
+                      }} catch (Exception ignored) {{}}
+                      return result.toString();
+                  }}
+              }}
+
+              @JavascriptInterface
+              public synchronized String finishSave() {{
+                  JSONObject result = new JSONObject();
+                  try {{
+                      if (currentOut == null) {{
+                          result.put("ok", false);
+                          result.put("error", "Nothing to finalize");
+                          return result.toString();
+                      }}
+                      currentOut.flush();
+                      currentOut.close();
+                      currentOut = null;
+
+                      String savedPath = "Movies/AddyStudio/" + currentFilename;
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && currentUri != null) {{
+                          ContentValues values = new ContentValues();
+                          values.put(MediaStore.Video.Media.IS_PENDING, 0);
+                          activity.getContentResolver().update(currentUri, values, null, null);
+                          currentUri = null;
+                      }} else if (currentFile != null) {{
+                          MediaScannerConnection.scanFile(
+                              activity.getApplicationContext(),
+                              new String[] {{ currentFile.getAbsolutePath() }},
+                              new String[] {{ currentMime }},
+                              null
+                          );
+                          currentFile = null;
+                      }}
+
+                      currentFilename = null;
+                      result.put("ok", true);
+                      result.put("path", savedPath);
+                      return result.toString();
+                  }} catch (Exception e) {{
+                      cleanupInternal();
+                      try {{
+                          result.put("ok", false);
+                          result.put("error", e.getMessage() != null ? e.getMessage() : "finishSave error");
+                      }} catch (Exception ignored) {{}}
+                      return result.toString();
+                  }}
+              }}
+
+              @JavascriptInterface
+              public synchronized void cancelSave() {{
+                  cleanupInternal();
               }}
           }}
           '''
@@ -185,13 +266,23 @@ jobs:
 
           main_code = f'''package {pkg_name};
 
+          import android.Manifest;
+          import android.content.pm.PackageManager;
+          import android.os.Build;
           import android.os.Bundle;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
           import com.getcapacitor.BridgeActivity;
+          import java.util.ArrayList;
+          import java.util.List;
 
           public class MainActivity extends BridgeActivity {{
+              private static final int REQ_PERMISSIONS = 1001;
+
               @Override
               public void onCreate(Bundle savedInstanceState) {{
                   super.onCreate(savedInstanceState);
+                  requestNeededPermissions();
                   if (this.bridge != null && this.bridge.getWebView() != null) {{
                       this.bridge.getWebView().addJavascriptInterface(
                           new AddyNativeBridge(this),
@@ -199,11 +290,40 @@ jobs:
                       );
                   }}
               }}
+
+              private void requestNeededPermissions() {{
+                  List<String> needed = new ArrayList<>();
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {{
+                      needed.add(Manifest.permission.CAMERA);
+                  }}
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {{
+                      needed.add(Manifest.permission.RECORD_AUDIO);
+                  }}
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {{
+                          needed.add(Manifest.permission.READ_MEDIA_VIDEO);
+                      }}
+                  }} else if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {{
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {{
+                          needed.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+                      }}
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {{
+                          needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                      }}
+                  }} else {{
+                      if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {{
+                          needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                      }}
+                  }}
+                  if (!needed.isEmpty()) {{
+                      ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), REQ_PERMISSIONS);
+                  }}
+              }}
           }}
           '''
 
           main_path.write_text(main_code, encoding="utf-8")
-          print("Injected AddyNativeBridge into", main_path)
+          print("Injected chunked AddyNativeBridge & runtime permissions into", main_path)
           EOF
 
       - name: Sync web build to Android
@@ -233,14 +353,14 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.4.0' }}
-          name: Addy Studio v1.4.0 (Android APK)
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.5.0' }}
+          name: Addy Studio v1.5.0 (Android APK)
           make_latest: 'true'
           body: |
-            **Addy Studio v1.4.0** — Fixed Android Gallery saving & Google mic conflict alert!
+            **Addy Studio v1.5.0** — Chunked Gallery saver, runtime permissions & audio fixes!
 
-            ### What's Fixed in v1.4.0
-            - **Real Native Android Gallery Save (`Movies/AddyStudio`)** — added `AddyNativeBridge.java` using Android `MediaStore` so tapping **Download .mp4** actually saves your recorded video straight to your phone's **Gallery / Photos** app!
-            - **Fixed "Addy Studio cannot record now as Google is recording" popup on clip preview** — automatically releases the microphone & camera while watching/downloading clips in the preview modal, then re-acquires when you close it.
-            - **Top Toast Popup** — download completion notifications now appear cleanly at the top where they are never covered by Android system toasts or modal buttons.
+            ### What's Fixed in v1.5.0
+            - **Fixed `bad base-64` & Gallery saving** — videos now stream in clean `192 KB` Base64 chunks (`beginSave` / `appendChunk` / `finishSave`) directly into **`Movies/AddyStudio/`** via Android `MediaStore`, with live save progress (`Saving... 45%` → `Saved to Gallery!`).
+            - **Runtime Android Permissions on Launch** — explicitly requests `CAMERA`, `RECORD_AUDIO`, and Storage/Media permissions (`READ_MEDIA_VIDEO` on Android 13+, `WRITE_EXTERNAL_STORAGE` on older Android).
+            - **Fixed Voice Recording & Preview Audio** — stops permanently muting the mic after transient conflicts, adds a one-tap **Retry** mic button in the bottom dock if audio is unavailable, and forces unmuted full-volume playback inside the preview modal.
           files: addy-studio-debug.apk

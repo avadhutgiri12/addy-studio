@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Download, Trash2, X } from 'lucide-react';
 import { RecordedClip } from '../types/studio';
 import { formatBytes, formatDuration } from '../lib/scripts';
@@ -18,12 +18,23 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
   onDownload,
   onDelete,
 }) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
   useEffect(() => {
     if (!clip) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
+
+    // Explicitly unmute and set full volume so Android WebView plays recorded voice cleanly
+    const el = videoRef.current;
+    if (el) {
+      el.muted = false;
+      el.volume = 1;
+      el.play().catch(() => {});
+    }
+
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [clip, onClose]);
 
@@ -56,9 +67,18 @@ export const ClipPreviewModal: React.FC<ClipPreviewModalProps> = ({
 
         <div className="flex flex-1 items-center justify-center overflow-hidden bg-black p-3">
           <video
+            ref={videoRef}
             src={clip.url}
             controls
-            autoPlay
+            playsInline
+            muted={false}
+            onPlay={() => {
+              const el = videoRef.current;
+              if (el) {
+                el.muted = false;
+                el.volume = 1;
+              }
+            }}
             className="max-h-[64vh] w-full rounded-lg object-contain"
           />
         </div>

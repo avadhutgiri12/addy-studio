@@ -133,6 +133,7 @@ export function App() {
   const [selectedAudioId, setSelectedAudioId] = useState<string>('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
+  const [hasAudioTrack, setHasAudioTrack] = useState(false);
   const [nativeInfo, setNativeInfo] = useState<string>('');
   const [audioLevel, setAudioLevel] = useState(0);
 
@@ -306,6 +307,7 @@ export function App() {
       analyserRef.current = null;
     }
     setCameraReady(false);
+    setHasAudioTrack(false);
     setAudioLevel(0);
     setNativeInfo('');
     setHwZoom({ supported: false, min: 1, max: 4, step: 0.1 });
@@ -410,6 +412,7 @@ export function App() {
       stream.getAudioTracks().forEach((t) => {
         t.enabled = !micMuted;
       });
+      setHasAudioTrack(stream.getAudioTracks().length > 0);
 
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
@@ -435,7 +438,7 @@ export function App() {
       setCameraReady(true);
       await refreshDevices();
     } catch (err) {
-      // Android mic conflict fallback (e.g. "Addy Studio cannot record now as Google is recording")
+      // Android mic conflict fallback (e.g. Google Assistant momentarily holding mic)
       try {
         const videoOnly = await navigator.mediaDevices.getUserMedia({
           video: videoConstraints,
@@ -447,12 +450,12 @@ export function App() {
           await videoRef.current.play().catch(() => {});
         }
         setCameraReady(true);
-        setMicMuted(true);
+        setHasAudioTrack(false);
         showToast(
-          'info',
-          'Microphone busy (video-only)',
-          'Another app (like Google Assistant) is using the mic. Recording video without audio.',
-          6000
+          'error',
+          'Microphone unavailable',
+          'Grant Mic permission or close Google Assistant, then tap the Mic button to retry audio.',
+          7000
         );
         await refreshDevices();
       } catch {
@@ -460,6 +463,7 @@ export function App() {
           err instanceof Error ? err.message : 'Unable to access camera/microphone.';
         setCameraError(msg);
         setCameraReady(false);
+        setHasAudioTrack(false);
       }
     }
   }, [cameraFacing, micMuted, refreshDevices, selectedAudioId, selectedVideoId, stopMediaStream, useDemoFeed]);
@@ -838,17 +842,19 @@ export function App() {
 
   const handleDownloadClip = useCallback(
     async (clip: RecordedClip) => {
-      showToast('info', 'Saving video...', `${clip.title} (${clip.width}×${clip.height})`, 8000);
-      const result = await saveRecordedClip(clip);
+      showToast('info', 'Saving to Gallery...', `${clip.title} (0%)`, 15000);
+      const result = await saveRecordedClip(clip, (pct) => {
+        showToast('info', 'Saving to Gallery...', `${clip.title} (${pct}%)`, 15000);
+      });
       if (result.ok) {
         showToast(
           'success',
-          'Download complete!',
-          result.message || `Saved to ${result.location || 'device'}`,
-          5000
+          'Saved to Gallery!',
+          result.message || `Saved to ${result.location || 'Movies/AddyStudio'}`,
+          6000
         );
       } else {
-        showToast('error', 'Download failed', result.message, 5500);
+        showToast('error', 'Download failed', result.message, 6500);
       }
     },
     [showToast]
@@ -1230,25 +1236,47 @@ export function App() {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setMicMuted((m) => !m)}
+                  onClick={() => {
+                    if (!hasAudioTrack && !useDemoFeed) {
+                      startCamera();
+                      return;
+                    }
+                    setMicMuted((m) => !m);
+                  }}
                   className={`flex h-10 items-center gap-1.5 rounded-full px-2.5 text-xs transition ${
-                    micMuted
+                    !hasAudioTrack && !useDemoFeed
+                      ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
+                      : micMuted
                       ? 'bg-red-500/20 text-red-300'
                       : 'bg-white/8 text-zinc-200 hover:bg-white/15'
                   }`}
-                  title={micMuted ? 'Unmute mic' : 'Mute mic'}
+                  title={
+                    !hasAudioTrack && !useDemoFeed
+                      ? 'No mic attached — tap to retry microphone'
+                      : micMuted
+                      ? 'Unmute mic'
+                      : 'Mute mic'
+                  }
                 >
-                  {micMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                  <div className="hidden h-2 w-8 overflow-hidden rounded-full bg-black/60 sm:flex">
-                    <div
-                      className={`h-full rounded-full transition-all duration-75 ${
-                        micMuted ? 'bg-red-500/30' : 'bg-emerald-400'
-                      }`}
-                      style={{
-                        width: `${micMuted ? 0 : Math.max(10, Math.round(audioLevel * 100))}%`,
-                      }}
-                    />
-                  </div>
+                  {micMuted || (!hasAudioTrack && !useDemoFeed) ? (
+                    <MicOff className="h-4 w-4" />
+                  ) : (
+                    <Mic className="h-4 w-4" />
+                  )}
+                  {!hasAudioTrack && !useDemoFeed ? (
+                    <span className="text-[10px] font-semibold">Retry</span>
+                  ) : (
+                    <div className="hidden h-2 w-8 overflow-hidden rounded-full bg-black/60 sm:flex">
+                      <div
+                        className={`h-full rounded-full transition-all duration-75 ${
+                          micMuted ? 'bg-red-500/30' : 'bg-emerald-400'
+                        }`}
+                        style={{
+                          width: `${micMuted ? 0 : Math.max(10, Math.round(audioLevel * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  )}
                 </button>
 
                 <button
