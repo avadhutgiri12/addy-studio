@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_oled">#0D0E10</color>
+    <color name="surface_dark">#121315</color>
+    <color name="surface_card">#1B1C1E</color>
+    <color name="surface_glass">#B30D0E10</color>
+    <color name="border_subtle">#2EFFFFFF</color>
+    <color name="shutter_red">#EF4444</color>
+    <color name="studio_teal">#69D8D4</color>
+    <color name="studio_teal_dim">#3369D8D4</color>
+    <color name="studio_amber">#FBBF24</color>
+    <color name="studio_amber_dim">#33FBBF24</color>
+    <color name="text_primary">#F4F4F5</color>
+    <color name="text_secondary">#A1A1AA</color>
+</resources>
