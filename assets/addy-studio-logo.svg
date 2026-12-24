@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <!-- Deep OLED obsidian background gradient -->
+    <linearGradient id="bgGrad" x1="64" y1="32" x2="448" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191C22" />
+      <stop offset="52%" stop-color="#0E1014" />
+      <stop offset="100%" stop-color="#08090C" />
+    </linearGradient>
+
+    <!-- Liquid Glass v3 subtle top-left studio glow (azimuth 300° / elevation 38°) -->
+    <radialGradient id="topGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(148 112) rotate(50) scale(300 260)">
+      <stop offset="0%" stop-color="#69D8D4" stop-opacity="0.22" />
+      <stop offset="55%" stop-color="#69D8D4" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#69D8D4" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Subtle shutter-red bottom-right chromatic dispersion glow -->
+    <radialGradient id="redGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(364 388) rotate(-135) scale(240 220)">
+      <stop offset="0%" stop-color="#EF4444" stop-opacity="0.24" />
+      <stop offset="60%" stop-color="#EF4444" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#EF4444" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Glass outer rim catchlight -->
+    <linearGradient id="rimGrad" x1="72" y1="40" x2="440" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46" />
+      <stop offset="32%" stop-color="#FFFFFF" stop-opacity="0.12" />
+      <stop offset="70%" stop-color="#69D8D4" stop-opacity="0.14" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.28" />
+    </linearGradient>
+
+    <!-- Frosted Liquid Glass "A" frame gradient -->
+    <linearGradient id="aGlassGrad" x1="168" y1="120" x2="348" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96" />
+      <stop offset="48%" stop-color="#E8F4F4" stop-opacity="0.86" />
+      <stop offset="100%" stop-color="#BFD5D6" stop-opacity="0.72" />
+    </linearGradient>
+
+    <!-- Shutter red recording dot gradient -->
+    <radialGradient id="recDotGrad" cx="35%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#FF7A7A" />
+      <stop offset="55%" stop-color="#EF4444" />
+      <stop offset="100%" stop-color="#B91C1C" />
+    </radialGradient>
+
+    <!-- Lens glass ring gradient -->
+    <linearGradient id="lensRing" x1="160" y1="160" x2="352" y2="352" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#69D8D4" stop-opacity="0.85" />
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#EF4444" stop-opacity="0.55" />
+    </linearGradient>
+
+    <filter id="softDrop" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.55" />
+    </filter>
+  </defs>
+
+  <!-- Rounded square app icon container -->
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#bgGrad)" />
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#topGlow)" />
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#redGlow)" />
+  <!-- 4.5% inset Fresnel hairline rim -->
+  <rect x="22" y="22" width="468" height="468" rx="110" stroke="url(#rimGrad)" stroke-width="3" />
+
+  <!-- Subtle optical camera lens ring framing the "A" -->
+  <circle cx="256" cy="264" r="142" stroke="url(#lensRing)" stroke-width="4" stroke-opacity="0.55" />
+  <circle cx="256" cy="264" r="124" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1.5" />
+
+  <!-- Geometric Liquid Glass "A" / teleprompter peak mark -->
+  <g filter="url(#softDrop)">
+    <path
+      d="M256 126C265.2 126 273.6 131.3 277.6 139.6L364 322C370.4 335.5 360.6 351 345.7 351H316.2C306.8 351 298.3 345.4 294.6 336.8L256 246.5L217.4 336.8C213.7 345.4 205.2 351 195.8 351H166.3C151.4 351 141.6 335.5 148 322L234.4 139.6C238.4 131.3 246.8 126 256 126Z"
+      fill="url(#aGlassGrad)"
+    />
+    <!-- Subtle inner glass bevel sheen -->
+    <path
+      d="M256 138L348 336H317L256 196L195 336H164L256 138Z"
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-opacity="0.55"
+      stroke-width="2"
+    />
+  </g>
+
+  <!-- Floating Liquid Glass teleprompter crossbar (subtle horizontal pill inside the A) -->
+  <rect x="206" y="294" width="100" height="20" rx="10" fill="#69D8D4" fill-opacity="0.92" />
+  <rect x="207" y="295" width="98" height="18" rx="9" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="1.5" />
+
+  <!-- Glowing Shutter-Red recording indicator dot -->
+  <circle cx="348" cy="148" r="24" fill="#EF4444" fill-opacity="0.22" />
+  <circle cx="348" cy="148" r="15" fill="url(#recDotGrad)" />
+  <circle cx="343" cy="143" r="4" fill="#FFFFFF" fill-opacity="0.72" />
+</svg>

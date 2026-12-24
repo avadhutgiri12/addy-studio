@@ -52,17 +52,13 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v2.1.0' }}
-          name: Addy Studio v2.1.0 (Liquid Glass v3 UI)
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v2.2.0' }}
+          name: Addy Studio v2.2.0 (White Frosted Update UI)
           make_latest: 'true'
           body: |
-            **Addy Studio v2.1.0** — **Liquid Glass v3** navigation & **Frosted Glass** UI overhaul!
+            **Addy Studio v2.2.0** — Redesigned **White Frosted Liquid Glass** Update Popup!
 
-            ### What's New in v2.1.0
-            - **Liquid Glass v3 Navigation** — top HUD pills, rotation pill, zoom bar, and bottom shutter dock use directional single-light (`300°/38°`) specular rims, inset Fresnel hairlines, and **damped spring physics (`stiffness 340`, `damping 26`)**.
-            - **Frosted Glass v3 Text Surfaces** — teleprompter card, script editor sheet, and clips gallery use calm readability veils so text stays crisp over live camera footage.
-            - **Small Rounded Red Stop Square** — shutter core morphs smoothly from `46dp` circle to a sleek `24dp` rounded square on a spring when recording.
-            - **Lucide Vector Icons (Zero Emojis)** — replaced every emoji with crisp `24×24` stroke vector drawables.
-            - **Teleprompter Speed Slider** — smooth `15–160 px/s` slider with live readout inside the Script sheet (plus `− / +` buttons on the mini bar).
-            - **Visual Clips Gallery Sheet** — replaced the text-only filename dialog with a **2-column thumbnail grid** showing real video frame previews, durations, and titles.
+            ### What's New in v2.2.0
+            - **Fixed Update Window Readability** — replaced the default `AlertDialog` (which rendered white text on white in Light Mode) with a custom **White Frosted Liquid Glass v3** dialog featuring crisp dark typography (`#0F172A` / `#1E293B`), clean bullet-formatted release notes, version pill badge, and tactile **Download Update** / **Later** buttons.
+            - **Smooth Pop-In Animation** — dialog scales and fades in smoothly over the live viewfinder.
           files: addy-studio-debug.apk

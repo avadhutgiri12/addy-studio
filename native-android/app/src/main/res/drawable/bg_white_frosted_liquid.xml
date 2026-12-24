@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Liquid Glass v3 Daylight / Frosted White preset: high-readability white frosted card with subtle edge shade -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Subtle outer shadow/edge shade (v3 Light Mode law: keeps white glass defined) -->
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="28dp" />
+            <solid android:color="#240F172A" />
+        </shape>
+    </item>
+    <!-- Directional specular rim (azimuth 300° / elevation 38°) -->
+    <item
+        android:left="1dp"
+        android:top="1dp"
+        android:right="1dp"
+        android:bottom="1dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="27dp" />
+            <gradient
+                android:angle="135"
+                android:startColor="#99FFFFFF"
+                android:centerColor="#D8FFFFFF"
+                android:endColor="#FFFFFFFF" />
+        </shape>
+    </item>
+    <!-- High-readability white frosted veil interior -->
+    <item
+        android:left="2.5dp"
+        android:top="2.5dp"
+        android:right="2.5dp"
+        android:bottom="2.5dp">
+        <shape android:shape="rectangle">
+            <corners android:radius="25.5dp" />
+            <gradient
+                android:angle="270"
+                android:startColor="#F5FFFFFF"
+                android:centerColor="#EFF6F8FC"
+                android:endColor="#EBEEF2F7" />
+        </shape>
+    </item>
+</layer-list>

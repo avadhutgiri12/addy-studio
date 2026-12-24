@@ -1,15 +1,22 @@
 package com.addystudio.app
 
 import android.app.Activity
+import android.app.Dialog
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.view.LayoutInflater
+import android.view.ViewGroup
+import android.view.Window
+import android.widget.TextView
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
 object UpdateChecker {
-    private const val CURRENT_VERSION = "2.1.0"
+    private const val CURRENT_VERSION = "2.2.0"
     private const val RELEASES_API =
         "https://api.github.com/repos/avadhutgiri12/addy-studio/releases/latest"
 
@@ -31,9 +38,12 @@ object UpdateChecker {
                 val tag = json.optString("tag_name", "")
                 if (tag.isEmpty() || !isNewer(tag, CURRENT_VERSION)) return@thread
 
-                val title = json.optString("name", "Addy Studio $tag")
-                val notes = json.optString("body", "Bug fixes and improvements.")
-                var downloadUrl = json.optString("html_url", "https://github.com/avadhutgiri12/addy-studio/releases/latest")
+                val rawNotes = json.optString("body", "Bug fixes and improvements.")
+                val cleanNotes = cleanMarkdown(rawNotes)
+                var downloadUrl = json.optString(
+                    "html_url",
+                    "https://github.com/avadhutgiri12/addy-studio/releases/latest"
+                )
 
                 val assets = json.optJSONArray("assets")
                 if (assets != null) {
@@ -49,20 +59,69 @@ object UpdateChecker {
 
                 activity.runOnUiThread {
                     if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                    androidx.appcompat.app.AlertDialog.Builder(activity)
-                        .setTitle("Update Available: $title")
-                        .setMessage("Current: v$CURRENT_VERSION → Latest: $tag\n\n$notes")
-                        .setPositiveButton("Download APK") { _, _ ->
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl))
-                            activity.startActivity(intent)
-                        }
-                        .setNegativeButton("Later", null)
-                        .show()
+                    showUpdateDialog(activity, tag, cleanNotes, downloadUrl)
                 }
             } catch (_: Exception) {
                 // Silent when offline
             }
         }
+    }
+
+    private fun showUpdateDialog(
+        activity: Activity,
+        latestTag: String,
+        notes: String,
+        downloadUrl: String
+    ) {
+        val dialog = Dialog(activity)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val view = LayoutInflater.from(activity).inflate(R.layout.dialog_update, null)
+
+        val tvVersion = view.findViewById<TextView>(R.id.tvUpdateVersion)
+        val tvNotes = view.findViewById<TextView>(R.id.tvUpdateNotes)
+        val btnLater = view.findViewById<TextView>(R.id.btnUpdateLater)
+        val btnDownload = view.findViewById<TextView>(R.id.btnUpdateDownload)
+
+        tvVersion.text = "v$CURRENT_VERSION → $latestTag"
+        tvNotes.text = notes
+
+        btnLater.setOnClickListener {
+            dialog.dismiss()
+        }
+        btnDownload.setOnClickListener {
+            dialog.dismiss()
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
+        }
+
+        dialog.setContentView(view)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(
+                (activity.resources.displayMetrics.widthPixels * 0.90).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            setDimAmount(0.55f)
+        }
+
+        view.alpha = 0f
+        view.scaleX = 0.92f
+        view.scaleY = 0.92f
+        dialog.show()
+        view.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(240)
+            .start()
+    }
+
+    private fun cleanMarkdown(raw: String): String {
+        return raw
+            .replace(Regex("###\\s*"), "")
+            .replace("**", "")
+            .replace("`", "")
+            .replace(Regex("^- ", RegexOption.MULTILINE), "• ")
+            .trim()
     }
 
     private fun parseVersion(v: String): List<Int> {
