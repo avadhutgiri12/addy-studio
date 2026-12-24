@@ -8,7 +8,8 @@ export interface SaveClipResult {
 
 function sanitizeFilename(clip: RecordedClip): string {
   const safeTitle = clip.title.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase() || 'addy-take';
-  return `${safeTitle}-${clip.width}x${clip.height}-${clip.fps}fps.${clip.extension}`;
+  const ts = new Date().toISOString().slice(11, 19).replace(/:/g, '');
+  return `${safeTitle}-${ts}.${clip.extension}`;
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -17,6 +18,10 @@ function blobToBase64(blob: Blob): Promise<string> {
     reader.onloadend = () => {
       const result = typeof reader.result === 'string' ? reader.result : '';
       const base64 = result.includes(',') ? result.split(',')[1] : result;
+      if (!base64) {
+        reject(new Error('Encoded video data was empty'));
+        return;
+      }
       resolve(base64);
     };
     reader.onerror = () => reject(new Error('Failed to read video file'));
@@ -24,7 +29,10 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-type CapacitorWindow = Window & {
+type NativeWindow = Window & {
+  AddyNative?: {
+    saveVideo?: (base64Data: string, filename: string, mimeType: string) => string;
+  };
   Capacitor?: {
     isNativePlatform?: () => boolean;
     Plugins?: {
@@ -49,15 +57,44 @@ type CapacitorWindow = Window & {
 };
 
 /**
- * Save a recorded video clip reliably on both Android APK (Capacitor WebView)
- * and standard desktop/mobile web browsers.
+ * Save a recorded video clip directly into Android Gallery (Movies/AddyStudio)
+ * via our native MediaStore bridge on APK builds, with clean fallbacks for web.
  */
 export async function saveRecordedClip(clip: RecordedClip): Promise<SaveClipResult> {
   const filename = sanitizeFilename(clip);
-  const win = window as CapacitorWindow;
-  const isNative = Boolean(win.Capacitor?.isNativePlatform?.());
+  const win = window as NativeWindow;
+  const isNative = Boolean(win.Capacitor?.isNativePlatform?.() || win.AddyNative?.saveVideo);
 
-  // 1. Native Android APK path via Capacitor Filesystem (+ Share sheet if available)
+  // 1. Primary Android APK path: Direct MediaStore Gallery save (Movies/AddyStudio)
+  if (win.AddyNative?.saveVideo) {
+    try {
+      const base64 = await blobToBase64(clip.blob);
+      const raw = win.AddyNative.saveVideo(
+        base64,
+        filename,
+        clip.mimeType || 'video/mp4'
+      );
+      const parsed = JSON.parse(raw) as { ok?: boolean; path?: string; error?: string };
+      if (parsed.ok) {
+        return {
+          ok: true,
+          location: parsed.path || `Movies/AddyStudio/${filename}`,
+          message: `Saved to Gallery: ${parsed.path || `Movies/AddyStudio/${filename}`}`,
+        };
+      }
+      return {
+        ok: false,
+        message: parsed.error || 'Could not save video to Gallery.',
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'Native Gallery save failed.',
+      };
+    }
+  }
+
+  // 2. Backup Capacitor Filesystem + Share sheet (if native bridge missing)
   if (isNative && win.Capacitor?.Plugins?.Filesystem) {
     try {
       const base64 = await blobToBase64(clip.blob);
@@ -69,52 +106,29 @@ export async function saveRecordedClip(clip: RecordedClip): Promise<SaveClipResu
         recursive: true,
       });
 
-      // Optionally offer Share sheet so user can also send directly to Gallery / Photos
       if (win.Capacitor.Plugins.Share && result?.uri) {
-        try {
-          await win.Capacitor.Plugins.Share.share({
-            title: clip.title,
-            text: `Recorded with Addy Studio (${clip.width}×${clip.height})`,
-            url: result.uri,
-            dialogTitle: 'Save or share your video',
-          });
-        } catch {
-          // User canceled share dialog — file is still saved in Documents/AddyStudio!
-        }
+        await win.Capacitor.Plugins.Share.share({
+          title: clip.title,
+          text: `Recorded with Addy Studio (${clip.width}×${clip.height})`,
+          url: result.uri,
+          dialogTitle: 'Save video to Gallery',
+        }).catch(() => {});
       }
 
       return {
         ok: true,
         location: `Documents/${savedPath}`,
-        message: `Saved ${filename} to Documents/AddyStudio`,
+        message: `Saved to Documents/${savedPath}`,
       };
     } catch (err) {
-      // Fall back to browser download if Filesystem fails
-      console.warn('Capacitor Filesystem save failed, trying fallback:', err);
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'Filesystem save failed.',
+      };
     }
   }
 
-  // 2. Web Share API (works great on modern Android Chrome / Safari with files!)
-  if (typeof navigator !== 'undefined' && typeof navigator.canShare === 'function') {
-    try {
-      const file = new File([clip.blob], filename, { type: clip.mimeType || 'video/mp4' });
-      if (navigator.canShare({ files: [file] }) && isNative) {
-        await navigator.share({
-          title: clip.title,
-          files: [file],
-        });
-        return {
-          ok: true,
-          location: 'Shared / Saved',
-          message: `Exported ${filename}`,
-        };
-      }
-    } catch {
-      // Ignore cancel or unsupported share
-    }
-  }
-
-  // 3. Standard browser download link
+  // 3. Standard browser download link (Desktop / Mobile Web)
   try {
     const url = clip.url || URL.createObjectURL(clip.blob);
     const a = document.createElement('a');

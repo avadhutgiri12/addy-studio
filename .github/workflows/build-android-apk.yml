@@ -54,7 +54,7 @@ jobs:
               '    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
               '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
               '    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />',
-              '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+              '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
               '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
               '    <uses-feature android:name="android.hardware.camera" android:required="false" />',
               '    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />',
@@ -66,6 +66,144 @@ jobs:
                   '<uses-permission android:name="android.permission.INTERNET" />\n' + "\n".join(missing),
               )
               manifest_path.write_text(text, encoding="utf-8")
+          EOF
+
+      - name: Inject native MediaStore Gallery saver into MainActivity
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          main_files = list(Path("android/app/src/main/java").rglob("MainActivity.java"))
+          if not main_files:
+              raise SystemExit("MainActivity.java not found")
+          main_path = main_files[0]
+          pkg_dir = main_path.parent
+          orig_text = main_path.read_text(encoding="utf-8")
+
+          pkg_line = next(
+              (line.strip() for line in orig_text.splitlines() if line.strip().startswith("package ")),
+              "package com.addystudio.app;",
+          )
+          pkg_name = pkg_line.replace("package ", "").replace(";", "").strip()
+
+          bridge_code = f'''package {pkg_name};
+
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.content.Context;
+          import android.media.MediaScannerConnection;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+          import org.json.JSONObject;
+
+          public class AddyNativeBridge {{
+              private final Context context;
+
+              public AddyNativeBridge(Context context) {{
+                  this.context = context.getApplicationContext();
+              }}
+
+              @JavascriptInterface
+              public String saveVideo(String base64Data, String filename, String mimeType) {{
+                  JSONObject result = new JSONObject();
+                  try {{
+                      byte[] bytes = Base64.decode(base64Data, Base64.DEFAULT);
+                      String safeMime = (mimeType != null && !mimeType.isEmpty())
+                          ? mimeType.split(";")[0].trim()
+                          : "video/mp4";
+
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
+                          ContentValues values = new ContentValues();
+                          values.put(MediaStore.Video.Media.DISPLAY_NAME, filename);
+                          values.put(MediaStore.Video.Media.MIME_TYPE, safeMime);
+                          values.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/AddyStudio");
+                          values.put(MediaStore.Video.Media.IS_PENDING, 1);
+
+                          ContentResolver resolver = context.getContentResolver();
+                          Uri uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
+                          if (uri == null) {{
+                              result.put("ok", false);
+                              result.put("error", "MediaStore insert failed");
+                              return result.toString();
+                          }}
+
+                          try (OutputStream out = resolver.openOutputStream(uri)) {{
+                              if (out == null) {{
+                                  throw new RuntimeException("Could not open MediaStore output stream");
+                              }}
+                              out.write(bytes);
+                              out.flush();
+                          }}
+
+                          values.clear();
+                          values.put(MediaStore.Video.Media.IS_PENDING, 0);
+                          resolver.update(uri, values, null, null);
+
+                          result.put("ok", true);
+                          result.put("path", "Movies/AddyStudio/" + filename);
+                          return result.toString();
+                      }} else {{
+                          File moviesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
+                          File appDir = new File(moviesDir, "AddyStudio");
+                          if (!appDir.exists()) {{
+                              appDir.mkdirs();
+                          }}
+                          File outFile = new File(appDir, filename);
+                          try (FileOutputStream fos = new FileOutputStream(outFile)) {{
+                              fos.write(bytes);
+                              fos.flush();
+                          }}
+                          MediaScannerConnection.scanFile(
+                              context,
+                              new String[] {{ outFile.getAbsolutePath() }},
+                              new String[] {{ safeMime }},
+                              null
+                          );
+                          result.put("ok", true);
+                          result.put("path", "Movies/AddyStudio/" + filename);
+                          return result.toString();
+                      }}
+                  }} catch (Exception e) {{
+                      try {{
+                          result.put("ok", false);
+                          result.put("error", e.getMessage() != null ? e.getMessage() : "Save error");
+                      }} catch (Exception ignored) {{}}
+                      return result.toString();
+                  }}
+              }}
+          }}
+          '''
+
+          (pkg_dir / "AddyNativeBridge.java").write_text(bridge_code, encoding="utf-8")
+
+          main_code = f'''package {pkg_name};
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {{
+              @Override
+              public void onCreate(Bundle savedInstanceState) {{
+                  super.onCreate(savedInstanceState);
+                  if (this.bridge != null && this.bridge.getWebView() != null) {{
+                      this.bridge.getWebView().addJavascriptInterface(
+                          new AddyNativeBridge(this),
+                          "AddyNative"
+                      );
+                  }}
+              }}
+          }}
+          '''
+
+          main_path.write_text(main_code, encoding="utf-8")
+          print("Injected AddyNativeBridge into", main_path)
           EOF
 
       - name: Sync web build to Android
@@ -95,21 +233,14 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.3.0' }}
-          name: Addy Studio v1.3.0 (Android APK)
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v1.4.0' }}
+          name: Addy Studio v1.4.0 (Android APK)
           make_latest: 'true'
           body: |
-            **Addy Studio** — Dual-aspect 1080p • 30fps camera & teleprompter studio for creators.
+            **Addy Studio v1.4.0** — Fixed Android Gallery saving & Google mic conflict alert!
 
-            ### Download & Install on Android
-            1. Download **`addy-studio-debug.apk`** from the **Assets** section below.
-            2. Open the downloaded file on your Android phone and allow **Install unknown apps** if prompted.
-            3. Grant **Camera** and **Microphone** permissions when launching the app.
-
-            ### What's New in v1.3.0
-            - **Fixed video download on Android APK** — saves directly to `Documents/AddyStudio` using Capacitor Filesystem (+ Share sheet to send straight to Gallery)
-            - **Smart mic conflict fallback** — gracefully continues with video-only and alerts you if Google Assistant holds the microphone
-            - **Download completion popup toast** — shows instant success/saving/error notifications with saved filename and location
-            - **Tactile button animations & smooth transitions** — crisp press feedback on every button plus smooth slide-up drawers and pop-in modals
-            - **Automatic GitHub Release update checker** — checks for new releases on launch and shows an in-app Update Available popup with a direct APK download button
+            ### What's Fixed in v1.4.0
+            - **Real Native Android Gallery Save (`Movies/AddyStudio`)** — added `AddyNativeBridge.java` using Android `MediaStore` so tapping **Download .mp4** actually saves your recorded video straight to your phone's **Gallery / Photos** app!
+            - **Fixed "Addy Studio cannot record now as Google is recording" popup on clip preview** — automatically releases the microphone & camera while watching/downloading clips in the preview modal, then re-acquires when you close it.
+            - **Top Toast Popup** — download completion notifications now appear cleanly at the top where they are never covered by Android system toasts or modal buttons.
           files: addy-studio-debug.apk

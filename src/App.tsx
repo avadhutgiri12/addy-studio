@@ -465,14 +465,19 @@ export function App() {
   }, [cameraFacing, micMuted, refreshDevices, selectedAudioId, selectedVideoId, stopMediaStream, useDemoFeed]);
 
   // Restart camera when facing / device / demo changes while not recording
+  // Also release camera + mic while previewing a recorded clip so Android stops audio-conflict toasts
   useEffect(() => {
     if (recordingState === 'recording' || recordingState === 'paused') return;
+    if (previewClip) {
+      stopMediaStream();
+      return;
+    }
     startCamera();
     return () => {
       stopMediaStream();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cameraFacing, selectedVideoId, selectedAudioId, useDemoFeed]);
+  }, [cameraFacing, selectedVideoId, selectedAudioId, useDemoFeed, previewClip]);
 
   // Apply hardware zoom constraint dynamically when zoom slider/pills change
   useEffect(() => {

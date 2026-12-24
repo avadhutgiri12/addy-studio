@@ -38,7 +38,7 @@ export const Toast: React.FC<ToastProps> = ({ toast, onDismiss }) => {
       : 'text-[#69D8D4]';
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-14 z-[80] flex justify-center px-3 sm:top-16">
+    <div className="pointer-events-none fixed inset-x-0 top-3 z-[95] flex justify-center px-3 sm:top-5">
       <div
         className={`pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-2xl border px-3.5 py-3 shadow-2xl backdrop-blur-xl animate-toast-in ${styles}`}
       >
