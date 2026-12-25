@@ -2,6 +2,7 @@ package com.addystudio.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -17,7 +18,6 @@ import android.provider.MediaStore
 import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
 import android.view.View
-import android.widget.EditText
 import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -116,6 +116,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val scriptEditorLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val savedScript = prefs.getString("script_text", binding.tvPrompterScript.text.toString())
+                ?: binding.tvPrompterScript.text.toString()
+            val savedSpeed = prefs.getInt("prompter_speed", prompterSpeedPx)
+            prompterFontSp = prefs.getFloat("prompter_font_sp", prompterFontSp)
+            prompterAlpha = prefs.getFloat("prompter_alpha", prompterAlpha)
+
+            updatePrompterSpeed(savedSpeed)
+            binding.tvPrompterScript.text = savedScript
+            binding.tvPrompterScript.textSize = prompterFontSp
+            binding.prompterCard.alpha = prompterAlpha.coerceIn(0.35f, 1.0f)
+
+            prompterVisible = result.data?.getBooleanExtra(
+                ScriptEditorActivity.EXTRA_PROMPTER_VISIBLE,
+                prompterVisible
+            ) ?: prompterVisible
+            binding.prompterCard.visibility = if (prompterVisible) View.VISIBLE else View.GONE
+            if (!prompterVisible) setPrompterPlaying(false)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
@@ -188,10 +212,21 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
 
-        // Script bottom sheet
+        // Full-screen teleprompter script editor
         binding.btnScript.setOnClickListener {
             springTap(it)
-            showScriptSheet()
+            if (activeRecording != null) {
+                Toast.makeText(this, "Stop recording before editing script", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val intent = Intent(this, ScriptEditorActivity::class.java).apply {
+                putExtra(ScriptEditorActivity.EXTRA_SCRIPT_TEXT, binding.tvPrompterScript.text.toString())
+                putExtra(ScriptEditorActivity.EXTRA_SPEED_PX, prompterSpeedPx)
+                putExtra(ScriptEditorActivity.EXTRA_FONT_SP, prompterFontSp)
+                putExtra(ScriptEditorActivity.EXTRA_ALPHA, prompterAlpha)
+                putExtra(ScriptEditorActivity.EXTRA_PROMPTER_VISIBLE, prompterVisible)
+            }
+            scriptEditorLauncher.launch(intent)
         }
 
         // Saved Clips visual thumbnail sheet
@@ -584,88 +619,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-    }
-
-    private fun showScriptSheet() {
-        val dialog = BottomSheetDialog(this)
-        val view = layoutInflater.inflate(R.layout.bottom_sheet_script, null)
-        val etScript = view.findViewById<EditText>(R.id.etScript)
-        val seekSpeed = view.findViewById<SeekBar>(R.id.seekSpeed)
-        val tvSpeedVal = view.findViewById<TextView>(R.id.tvSheetSpeedValue)
-        val seekFontSize = view.findViewById<SeekBar>(R.id.seekFontSize)
-        val tvFontVal = view.findViewById<TextView>(R.id.tvSheetFontValue)
-        val seekOpacity = view.findViewById<SeekBar>(R.id.seekOpacity)
-        val tvOpacityVal = view.findViewById<TextView>(R.id.tvSheetOpacityValue)
-        val btnSave = view.findViewById<TextView>(R.id.btnSaveScript)
-        val btnShowHide = view.findViewById<TextView>(R.id.btnSheetShowPrompter)
-
-        etScript.setText(binding.tvPrompterScript.text)
-
-        seekSpeed.progress = (prompterSpeedPx - 15).coerceIn(0, 145)
-        tvSpeedVal.text = "$prompterSpeedPx px/s"
-        seekSpeed.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                tvSpeedVal.text = "${15 + p} px/s"
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-
-        seekFontSize.progress = (prompterFontSp - 14f).toInt().coerceIn(0, 26)
-        tvFontVal.text = "${prompterFontSp.toInt()} sp"
-        seekFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                tvFontVal.text = "${14 + p} sp"
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-
-        val initialAlphaPct = ((prompterAlpha - 0.25f) * 100f).toInt().coerceIn(0, 75)
-        seekOpacity.progress = initialAlphaPct
-        tvOpacityVal.text = "${(prompterAlpha * 100).toInt()}%"
-        seekOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                tvOpacityVal.text = "${25 + p}%"
-            }
-            override fun onStartTrackingTouch(sb: SeekBar?) {}
-            override fun onStopTrackingTouch(sb: SeekBar?) {}
-        })
-
-        btnShowHide.text = if (prompterVisible) "Hide Prompter" else "Show Prompter"
-        btnShowHide.setOnClickListener {
-            prompterVisible = !prompterVisible
-            binding.prompterCard.visibility = if (prompterVisible) View.VISIBLE else View.GONE
-            if (!prompterVisible) setPrompterPlaying(false)
-            dialog.dismiss()
-        }
-
-        btnSave.setOnClickListener {
-            val newScript = etScript.text.toString()
-            val newSpeed = 15 + seekSpeed.progress
-            prompterFontSp = 14f + seekFontSize.progress
-            prompterAlpha = 0.25f + (seekOpacity.progress / 100f)
-
-            updatePrompterSpeed(newSpeed)
-            binding.tvPrompterScript.text = newScript
-            binding.tvPrompterScript.textSize = prompterFontSp
-            binding.prompterCard.alpha = prompterAlpha.coerceIn(0.35f, 1.0f)
-
-            prompterVisible = true
-            binding.prompterCard.visibility = View.VISIBLE
-
-            prefs.edit()
-                .putString("script_text", newScript)
-                .putFloat("prompter_font_sp", prompterFontSp)
-                .putFloat("prompter_alpha", prompterAlpha)
-                .apply()
-
-            Toast.makeText(this, "Script & speed saved", Toast.LENGTH_SHORT).show()
-            dialog.dismiss()
-        }
-
-        dialog.setContentView(view)
-        dialog.show()
     }
 
     /**
