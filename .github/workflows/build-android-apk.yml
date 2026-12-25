@@ -52,13 +52,15 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v2.3.0' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v2.4.0' }}
           name: Addy-studio
           make_latest: 'true'
           body: |
-            **Addy Studio v2.3.0** — New official **Split Shutter Frame** App Icon!
+            **Addy Studio v2.4.0** — Full-Screen Scrollable Teleprompter Script Editor!
 
-            ### What's New in v2.3.0
-            - **Official Adaptive App Icon** — minimalist **Split Shutter Frame** vector mark (architectural viewfinder wings, heavy lens ring, signature red REC dot) with Android themed monochrome support.
-            - Includes **Liquid Glass v3** navigation, **Frosted Glass** teleprompter, **White Frosted Liquid Glass** update popup, **2-column Clips thumbnail gallery**, and full native **Kotlin + CameraX 1080p** audio/video recording.
+            ### What's New in v2.4.0
+            - **Full-Screen Script Editor** — dedicated full-screen `ScriptEditorActivity` that resizes cleanly above the phone keyboard (`adjustResize` + system/IME insets) so your script never hides under the keypad.
+            - **Smooth Vertical Scrolling** — replaced the old bottom sheet with a full-height `EditText` featuring native scrolling and a clear vertical scrollbar for long scripts.
+            - **Collapsible Settings Panel** — keep maximum writing space by default; toggle the sliders icon anytime for Scroll Speed, Font Size, and Frosted Glass Opacity (hides keyboard automatically while adjusting).
+            - **Quick Controls & Safety** — Show/Hide prompter toggle in the top bar, unsaved changes discard prompt, recording guard while taking video, and dark Material `AlertDialog` contrast fix for light-mode devices.
           files: addy-studio-debug.apk
