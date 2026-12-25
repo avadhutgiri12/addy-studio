@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.AddyStudio" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <style name="Theme.AddyStudio" parent="Theme.MaterialComponents.NoActionBar">
         <item name="colorPrimary">@color/shutter_red</item>
         <item name="colorSecondary">@color/studio_teal</item>
         <item name="android:windowBackground">@color/bg_oled</item>
